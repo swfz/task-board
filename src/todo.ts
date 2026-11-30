@@ -255,8 +255,9 @@ const removeTag = (rest: string, tag: string): string => {
     if (!m || m.index === undefined) return rest;
     const end = m.index + m[0].length;
     const start = end - tag.length - 1;
-    const before = rest.slice(0, start).replace(/[ \t]+$/, '');
-    const after = rest.slice(end).replace(/^[ \t]+/, '');
+    // TAG_RE の区切り（\s。全角スペースを含む）と同じ範囲の空白を詰める
+    const before = rest.slice(0, start).replace(/\s+$/, '');
+    const after = rest.slice(end).replace(/^\s+/, '');
     rest = before && after ? `${before} ${after}` : before + after;
   }
 };
@@ -281,8 +282,10 @@ export const editTagsLine = (line: string, add: string[], remove: string[], newI
   const removes = remove.map(normalizeTag);
   let rest = line.slice(m[0].length);
   for (const tag of removes) rest = removeTag(rest, tag);
+  // Obsidian はタグの大文字小文字を区別しないので、#Work があれば work は足さない
+  const has = (tag: string) => parseTask(`${m[0]}${rest}`).tags.some((x) => x.toLowerCase() === tag.toLowerCase());
   for (const tag of adds) {
-    if (!parseTask(`${m[0]}${rest}`).tags.includes(tag)) rest = addTag(rest, tag);
+    if (!has(tag)) rest = addTag(rest, tag);
   }
   const out = `${m[0]}${rest}`;
   if (out === line) return line;

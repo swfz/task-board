@@ -929,7 +929,8 @@ body.row-dragging * {
   left: 0;
   z-index: 7;
   min-width: 100%;
-  max-height: 200px;
+  /* 8 件（26px）+ padding + border が収まる高さ */
+  max-height: 214px;
   overflow-y: auto;
   margin: 0;
   padding: 2px 0;
@@ -951,7 +952,7 @@ body.row-dragging * {
 .tag-suggest li.active {
   background: var(--accent-weak);
 }
-/* 詳細ペインのタグの行。高さ固定で、候補は入力欄の下に重ねる */
+/* 詳細ペインのタグの行。高さ固定で、候補は入力欄の下に重ねる。入力欄はチップ列の前に置き、タグを足し外ししても動かさない */
 .tag-row {
   display: flex;
   align-items: center;
@@ -963,6 +964,7 @@ body.row-dragging * {
 .tag-row .tags {
   max-width: none;
   flex: 0 1 auto;
+  min-width: 0;
 }
 .tag-row .tag-input {
   flex: 0 0 180px;
@@ -978,7 +980,7 @@ body.row-dragging * {
   cursor: text;
   white-space: nowrap;
 }
-.row .due:hover {
+.row .due:not(.overdue):hover {
   color: var(--accent);
 }
 .row .due-add {

@@ -152,6 +152,9 @@ const canRecordTaskId = async (contextId: string): Promise<boolean> => {
 /** 使用済みを集めて、続けて採番できる関数を返す（直列キューの中で呼ぶ） */
 const idGenerator = () => taskIdGenerator({ vault, store });
 
+/** 行の書き換え（applyLineEdit）に渡すもの。直列キューの中で呼ぶ */
+const lineEditDeps = () => ({ vault, store, tasks: board.current()?.tasks, nextId: async () => (await idGenerator())() });
+
 /** task: { date, line, original } があれば対象の行（作業ログ・コンテキストの保存で、行に ID を付けるため。任意） */
 const optionalTarget = (v: unknown): LineTarget | null => {
   if (v === undefined || v === null) return null;
@@ -246,16 +249,9 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       editBodyLine(t.original, text);
       return json(
         await mutate(async () => {
-          // 行に ID が無ければ、本文の編集と同時に付ける
-          const newId = taskIdOf(t.original) === null ? (await idGenerator())() : undefined;
-          const next = editBodyLine(t.original, text, newId);
-          await vault.replaceLine(t.date, t.line, t.original, next);
-          // ノートの書き込みが成功してから、紐付いていたコンテキストの task（と新しく付けた ID）を更新する
-          const oldKey = normalizeKey(t.original);
-          const newKey = normalizeKey(next);
-          if (oldKey === newKey && !newId) return;
-          const linkedId = contextToFollow(board.current()?.tasks, t.line, t.original, await store.list(), oldKey);
-          if (linkedId) await store.update(linkedId, { task: newKey, ...(newId ? { taskId: newId } : {}) });
+          // 行に ID が無ければ、本文の編集と同時に付ける。ノートの書き込みが成功してから、
+          // 紐付いていたコンテキストの task（と新しく付けた ID）を更新する（line-edit.ts）
+          await applyLineEdit(lineEditDeps(), t, (newId) => editBodyLine(t.original, text, newId));
         }),
       );
     }
@@ -285,8 +281,7 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       return json(
         await mutate(async () => {
           // タグが変わると照合キーも変わる。行に ID が無ければ同時に付け、紐付いていたコンテキストを追従させる
-          const deps = { vault, store, tasks: board.current()?.tasks, nextId: async () => (await idGenerator())() };
-          await applyLineEdit(deps, t, (newId) => editTagsLine(t.original, add, remove, newId));
+          await applyLineEdit(lineEditDeps(), t, (newId) => editTagsLine(t.original, add, remove, newId));
         }),
       );
     }

@@ -216,6 +216,12 @@ test('editTagsLine: 同じタグがすでにあれば足さない（期限の後
   assert.equal(editTagsLine('- [ ] a #tt', ['t'], []), '- [ ] a #tt #t');
   // 変更が無ければ newId があっても ID は付けない
   assert.equal(editTagsLine(line, ['t'], [], 'b8n3wy'), line);
+  // 大文字小文字だけが違うタグは同じものとして足さない（Obsidian と同じ）
+  assert.equal(editTagsLine('- [ ] a #Work', ['work'], []), '- [ ] a #Work');
+});
+
+test('editTagsLine: 全角スペースで区切られたタグを外しても空白が 1 つになる', () => {
+  assert.equal(editTagsLine('- [ ] a　#t　b', [], ['t']), '- [ ] a b');
 });
 
 test('editTagsLine: 削除はその #タグ だけを消し、前後の空白を 1 つにする', () => {

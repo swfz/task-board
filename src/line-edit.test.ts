@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Board } from './board.ts';
 import { ContextStore } from './context.ts';
 import { applyLineEdit } from './line-edit.ts';
-import { editTagsLine } from './todo.ts';
+import { editBodyLine, editTagsLine } from './todo.ts';
 import { ConflictError, Vault } from './vault.ts';
 import { listDir, makeFixture, readText, removeDir, writeText } from './testutil.ts';
 
@@ -96,6 +96,23 @@ test('タグ: 行が変わっていれば 409（ConflictError）で、ノート�
     assert.equal(await readText(path), before);
     assert.deepEqual(await store.get('aaaaaaaaaaa1'), ctxBefore);
     assert.deepEqual(await listDir(backup).catch(() => []), []);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+test('本文の編集も同じ経路: ID の無い行は ID を付け、コンテキストの task を追従させる', async () => {
+  const { dir, board, store, deps } = await setup();
+  try {
+    const s = await board.refresh();
+    const row = s.tasks[0];
+    const t = { date: DATE, line: row.line, original: row.raw };
+    const next = await applyLineEdit(deps(), t, (newId) => editBodyLine(t.original, '資料を作る（臨時）', newId));
+    assert.equal(next, '- [ ] 資料を作る（臨時） [due:: 2026-11-26] [id:: tg0001] ^e41560');
+    const c = await store.get('aaaaaaaaaaa1');
+    assert.equal(c?.task, '資料を作る（臨時）');
+    assert.equal(c?.taskId, 'tg0001');
+    assert.equal((await board.refresh()).tasks[0].contextId, 'aaaaaaaaaaa1');
   } finally {
     await removeDir(dir);
   }
