@@ -11,11 +11,13 @@ import type { BoardState } from './board.ts';
 import { Board, isBindable } from './board.ts';
 import { ContextStore, ID_RE, InvalidLogError, LOG_ID_RE, LogFormatError, newLogEntry } from './context.ts';
 import { HistoryService } from './history.ts';
+import { applyLineEdit } from './line-edit.ts';
 import { contextToFollow } from './match.ts';
 import { taskIdGenerator } from './taskid.ts';
 import {
   DATE_RE,
   editBodyLine,
+  editTagsLine,
   InvalidInputError,
   newTaskLine,
   normalizeKey,
@@ -177,6 +179,13 @@ const dueValue = (v: unknown): string | null => {
   return s;
 };
 
+/** タグの配列（任意）。無ければ空。要素は文字列だけ */
+const tagList = (v: unknown, label: string): string[] => {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw new HttpError(400, `${label} が不正です`);
+  return v;
+};
+
 const readBody = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -263,6 +272,21 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
           const key = normalizeKey(t.original);
           const linkedId = contextToFollow(board.current()?.tasks, t.line, t.original, await store.list(), key);
           if (linkedId) await store.update(linkedId, { taskId: newId }, false);
+        }),
+      );
+    }
+    case '/api/task/tags': {
+      const t = lineTarget(body);
+      const add = tagList(body.add, 'add');
+      const remove = tagList(body.remove, 'remove');
+      if (add.length === 0 && remove.length === 0) throw new HttpError(400, 'add か remove を指定してください');
+      // 入力の検証はキューに入る前に行う（400）
+      editTagsLine(t.original, add, remove);
+      return json(
+        await mutate(async () => {
+          // タグが変わると照合キーも変わる。行に ID が無ければ同時に付け、紐付いていたコンテキストを追従させる
+          const deps = { vault, store, tasks: board.current()?.tasks, nextId: async () => (await idGenerator())() };
+          await applyLineEdit(deps, t, (newId) => editTagsLine(t.original, add, remove, newId));
         }),
       );
     }

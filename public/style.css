@@ -836,3 +836,135 @@ body.row-dragging * {
 .id-warn.show {
   visibility: visible;
 }
+
+/* タグの付け外し（一覧の行・詳細ペイン）。出し入れする要素はすべて重ねるか、枠を常に確保して周りを動かさない */
+/* チップの × はチップの中に absolute で重ね、ホバーで visibility だけを切り替える（チップの幅を変えない） */
+.tag-chip {
+  position: relative;
+}
+.tag-x {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 18px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 0 10px 10px 0;
+  font-size: 12px;
+  line-height: 20px;
+  background: hsl(var(--h) 70% 85%);
+  color: hsl(var(--h) 55% 25%);
+  visibility: hidden;
+}
+.tag-chip:hover .tag-x {
+  visibility: visible;
+}
+.tag-x:hover {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+@media (prefers-color-scheme: dark) {
+  .tag-x {
+    background: hsl(var(--h) 35% 30%);
+    color: hsl(var(--h) 70% 85%);
+  }
+}
+/* 行の「＋」: 枠（22px）は常に確保し、ホバー中・選択中・入力欄を開いている行だけ見せる */
+.row .tag-add-wrap {
+  flex: 0 0 22px;
+  position: relative;
+  height: 22px;
+}
+.row .tag-add {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  line-height: 20px;
+  font-size: 13px;
+  color: var(--muted);
+  visibility: hidden;
+}
+.row:hover .tag-add,
+.row.selected .tag-add,
+.row .tag-add-wrap.open .tag-add {
+  visibility: visible;
+}
+.row .tag-add:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+/* 行に重ねるポップオーバー。＋の右端に揃えて左へ広げる。候補はその下に重ねる（行を押し下げない） */
+.tag-pop {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  z-index: 6;
+  width: 220px;
+  padding: 2px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+  cursor: default;
+}
+.tag-input {
+  position: relative;
+  display: inline-block;
+}
+.tag-pop .tag-input {
+  display: block;
+}
+.tag-input input[type='text'] {
+  width: 100%;
+  height: 26px;
+  font-size: 12px;
+}
+.tag-pop .tag-input input[type='text'] {
+  border-color: transparent;
+}
+.tag-suggest {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 7;
+  min-width: 100%;
+  max-height: 200px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+}
+.tag-suggest li {
+  height: 26px;
+  line-height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tag-suggest li:hover,
+.tag-suggest li.active {
+  background: var(--accent-weak);
+}
+/* 詳細ペインのタグの行。高さ固定で、候補は入力欄の下に重ねる */
+.tag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin-top: 4px;
+  min-width: 0;
+}
+.tag-row .tags {
+  max-width: none;
+  flex: 0 1 auto;
+}
+.tag-row .tag-input {
+  flex: 0 0 180px;
+  width: 180px;
+}

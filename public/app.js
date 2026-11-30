@@ -122,7 +122,8 @@ const tagHue = (tag) => {
   return h;
 };
 
-const TagChips = ({ tags, onPick }) =>
+// The × is overlaid inside the chip (absolute), so showing it on hover never changes the chip width
+const TagChips = ({ tags, onPick, onRemove }) =>
   tags.length === 0
     ? null
     : html`<span class="tags">${tags.map(
@@ -132,13 +133,133 @@ const TagChips = ({ tags, onPick }) =>
             key=${t}
             style=${`--h: ${tagHue(t)}`}
             title=${`#${t} で絞り込む`}
+            data-tag=${t}
             onClick=${(e) => {
               e.stopPropagation();
               onPick?.(t);
             }}
-            >${t}</span
+            >${t}${onRemove
+              ? html`<button
+                  type="button"
+                  class="tag-x"
+                  aria-label=${`#${t} を外す`}
+                  title=${`#${t} を外す`}
+                  data-tag-remove=${t}
+                  onClick=${(e) => {
+                    e.stopPropagation();
+                    onRemove(t);
+                  }}
+                >×</button>`
+              : null}</span
           >`,
       )}</span>`;
+
+/**
+ * タグの入力欄。表示中のノートで使われているタグを前方一致で候補に出し、↑↓ と Enter で選ぶ。
+ * Enter で追加して欄を空にし、続けて足せる。Esc で onClose（無ければ入力を消してフォーカスを外す）。
+ * 候補は actions.noteTags() で描画のたびに引く（一覧の行に候補の配列を props で渡さない）
+ */
+const TagInput = ({ task, actions, autoFocus = false, onClose }) => {
+  const [text, setText] = useState('');
+  const [hi, setHi] = useState(-1);
+  const [focused, setFocused] = useState(false);
+  const ref = useRef(null);
+  const sending = useRef(false);
+  useEffect(() => {
+    if (autoFocus) ref.current?.focus();
+  }, []);
+  const q = text.trim().replace(/^#/, '').toLowerCase();
+  const cands = focused
+    ? actions.noteTags().filter((t) => !task.tags.includes(t) && t.toLowerCase().startsWith(q)).slice(0, 8)
+    : [];
+  const cur = hi < cands.length ? hi : -1;
+  const add = async (tag) => {
+    const v = tag.trim();
+    if (!v || sending.current) return;
+    sending.current = true;
+    try {
+      if (await actions.editTags(task, [v], [])) {
+        setText('');
+        setHi(-1);
+      }
+    } finally {
+      sending.current = false;
+    }
+  };
+  const onKeyDown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!cands.length) return;
+      const n = cands.length;
+      setHi(e.key === 'ArrowDown' ? (cur + 1) % n : cur <= 0 ? n - 1 : cur - 1);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      add(cur >= 0 ? cands[cur] : text);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (onClose) onClose();
+      else {
+        setText('');
+        setHi(-1);
+        ref.current?.blur();
+      }
+    }
+  };
+  return html`<span class="tag-input">
+    <input
+      type="text"
+      ref=${ref}
+      aria-label="タグを追加"
+      placeholder="#タグ（Enter で追加）"
+      autocomplete="off"
+      data-tag-input
+      value=${text}
+      onInput=${(e) => {
+        setText(e.currentTarget.value);
+        setHi(-1);
+      }}
+      onFocus=${() => setFocused(true)}
+      onBlur=${() => setFocused(false)}
+      onKeyDown=${onKeyDown}
+    />
+    ${cands.length
+      ? html`<ul class="tag-suggest" role="listbox" data-tag-suggest>
+          ${cands.map(
+            (t, i) =>
+              html`<li
+                key=${t}
+                role="option"
+                aria-selected=${i === cur}
+                class=${i === cur ? 'active' : ''}
+                data-suggest=${t}
+                onMouseDown=${(e) => e.preventDefault()}
+                onClick=${(e) => {
+                  e.stopPropagation();
+                  add(t);
+                }}
+              >#${t}</li>`,
+          )}
+        </ul>`
+      : null}
+  </span>`;
+};
+
+/** 一覧の行に重ねるタグの入力欄。外側（＋ボタンを除く）を押すと閉じる */
+const TagPopover = ({ task, actions }) => {
+  const root = useRef(null);
+  useEffect(() => {
+    const onDown = (e) => {
+      if (!root.current?.parentElement?.contains(e.target)) actions.closeTags();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, []);
+  return html`<div class="tag-pop" ref=${root} data-tag-pop onClick=${(e) => e.stopPropagation()}>
+    <${TagInput} task=${task} actions=${actions} autoFocus=${true} onClose=${actions.closeTags} />
+  </div>`;
+};
 
 const renderMarkdown = (src) => {
   const text = src.replace(/^---\n[\s\S]*?\n---\n?/, '').replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) =>
@@ -176,7 +297,7 @@ class Pure extends Component {
 }
 
 class TaskRow extends Pure {
-  render({ task, selected, hasContext, actions, movable = false, dragging = false }) {
+  render({ task, selected, hasContext, actions, movable = false, dragging = false, tagOpen = false }) {
     const unresolved = task.links.some((l) => !l.path);
     const linkClass = task.links.length === 0 ? 'off' : unresolved ? 'unresolved' : 'link';
     return html`<div
@@ -203,9 +324,23 @@ class TaskRow extends Pure {
         }}
       />
       <span class="body" title=${task.body}>${wikiText(stripTags(task.body))}</span>
-      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} />
+      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
       <span class=${`badge ${hasContext ? 'ctx' : 'off'}`} data-badge="ctx">文脈</span>
       <span class=${`badge ${linkClass}`} data-badge="link">${unresolved ? '未解決' : 'リンク'}</span>
+      <span class=${`tag-add-wrap${tagOpen ? ' open' : ''}`}>
+        <button
+          type="button"
+          class="tag-add"
+          aria-label="タグを追加"
+          title="タグを追加"
+          data-tag-add
+          onClick=${(e) => {
+            e.stopPropagation();
+            actions.toggleTags(task.line);
+          }}
+        >＋</button>
+        ${tagOpen ? html`<${TagPopover} task=${task} actions=${actions} />` : null}
+      </span>
       <span class=${`due${task.group === 'overdue' && !task.checked ? ' overdue' : ''}`}>${task.due ?? ''}</span>
     </div>`;
   }
@@ -224,7 +359,7 @@ class OrphanRow extends Pure {
   }
 }
 
-const Group = ({ title, cls, tasks, state, selectedId, actions }) =>
+const Group = ({ title, cls, tasks, state, selectedId, tagLine, actions }) =>
   html`<section data-group=${cls}>
     <div class=${`group-title ${cls}`}><span>${title}</span><span>${tasks.length}</span></div>
     ${tasks.length === 0
@@ -236,6 +371,7 @@ const Group = ({ title, cls, tasks, state, selectedId, actions }) =>
           selected=${t.id === selectedId}
           hasContext=${!!(t.contextId && state.contexts[t.contextId])}
           actions=${actions}
+          tagOpen=${t.line === tagLine}
         />`
       )}
   </section>`;
@@ -549,7 +685,11 @@ const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, mov
       ${note.date} の ${task.line + 1} 行目${task.taskId ? ` / ID ${task.taskId}` : ''}${
         task.blockId ? ` / ^${task.blockId}` : ''
       }${task.duplicateId ? '（同じ ID の行が複数あります）' : ''}
-      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} />
+    </div>
+    <div class="tag-row" data-tag-row>
+      <span class="meta">タグ</span>
+      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
+      <${TagInput} task=${task} actions=${actions} />
     </div>
     <div class="move-row" data-move-row>
       <button type="button" disabled=${!movable || !canUp} onClick=${() => actions.move(task, 'up')}>上へ</button>
@@ -907,6 +1047,8 @@ const App = () => {
   }, []);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
+  // タグの入力欄（ポップオーバー）を開いている行の行番号。タグを変えると行の id（キー）が変わって行が作り直されるので、行番号で持つ
+  const [tagLine, setTagLine] = useState(null);
   // ドラッグ中のタスクの id（半透明にするだけ。挿入線は DOM を直接動かす）
   const [draggingId, setDraggingId] = useState(null);
   const noteListRef = useRef(null);
@@ -1062,6 +1204,26 @@ const App = () => {
         return !!next;
       },
       setDue: (task, due) => run(() => api.post('/api/task/due', { ...target(task), due }), due ? '期限を設定しました' : '期限を削除しました'),
+      // タグを足す・外す。タグは照合キーに入るので id が変わる。選んでいた行なら、同じ行の新しい id へ選択を付け替える（slot は保つ）
+      editTags: async (task, add, remove) => {
+        const next = await run(
+          () => api.post('/api/task/tags', { ...target(task), add, remove }),
+          add.length ? 'タグを追加しました' : 'タグを外しました',
+          (n) => {
+            const moved = n.tasks?.find((t) => t.line === task.line);
+            if (moved) setSelected((s) => (s?.kind === 'task' && s.id === task.id ? { ...s, id: moved.id, line: moved.line } : s));
+          },
+        );
+        return !!next;
+      },
+      /** 表示中のノートで使われているタグ（多い順、同数なら名前順） */
+      noteTags: () => {
+        const count = new Map();
+        for (const t of stateRef.current?.tasks ?? []) for (const x of t.tags) count.set(x, (count.get(x) ?? 0) + 1);
+        return [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a.localeCompare(b));
+      },
+      toggleTags: (line) => setTagLine((cur) => (cur === line ? null : line)),
+      closeTags: () => setTagLine(null),
       editBody: async (task, body) => {
         const next = await run(
           () => api.post('/api/task/body', { ...target(task), body }),
@@ -1291,6 +1453,7 @@ const App = () => {
                     actions=${actions}
                     movable=${movable}
                     dragging=${t.id === draggingId}
+                    tagOpen=${t.line === tagLine}
                   />`
                 )}
             </section>`
@@ -1303,6 +1466,7 @@ const App = () => {
             tasks=${grouped[g.id]}
             state=${state ?? { contexts: {} }}
             selectedId=${selectedTask?.id}
+            tagLine=${tagLine}
             actions=${actions}
           />`
         )}
@@ -1315,6 +1479,7 @@ const App = () => {
               selected=${t.id === selectedTask?.id}
               hasContext=${!!(t.contextId && state.contexts[t.contextId])}
               actions=${actions}
+              tagOpen=${t.line === tagLine}
             />`
           )}
         </details>`}

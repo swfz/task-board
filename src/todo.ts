@@ -226,6 +226,70 @@ export const setDueLine = (line: string, due: string | null, newId?: string): st
   return newId ? withTaskId(out, newId) : out;
 };
 
+/** タグ 1 つに使える文字（TAG_RE の本体と同じ。空白・`#`・`[`・`]` を含まない） */
+const TAG_BODY_RE = /^[^\s#\[\]]+$/;
+
+/** 入力されたタグを検証して `#` を除いた名前にする。先頭の `#` は 1 つだけ省いてよい。不正なら InvalidInputError */
+export const normalizeTag = (input: string): string => {
+  const s = input.trim().replace(/^#/, '');
+  if (!TAG_BODY_RE.test(s)) throw new InvalidInputError(`タグに使えない文字があります: ${input}`);
+  return s;
+};
+
+/** 同じ長さの空白で塗る（位置を保ったまま、リンクや期限・ID の欄の中を照合の対象から外す） */
+const blank = (s: string, re: RegExp): string => s.replace(re, (m) => ' '.repeat(m.length));
+
+/** 行末のメタ欄（`[due:: ]` / `[id:: ]` / `^blockid`）が始まる位置。前の空白を含む。無ければ null */
+const metaStart = (rest: string): number | null => {
+  const at = [/[ \t]*\[due::[^\]]*\]/, /[ \t]*\[id::[^\]]*\]/, BLOCK_ID_RE]
+    .map((re) => rest.match(re)?.index)
+    .filter((i) => i !== undefined);
+  return at.length ? Math.min(...at) : null;
+};
+
+const removeTag = (rest: string, tag: string): string => {
+  for (;;) {
+    // リンクの中の `#`（[[note#見出し]]）と、期限・ID の欄は対象にしない。parseTask と同じく、リンクは空白として扱う
+    const masked = blank(blank(rest, LINK_RE), /\[(?:due|id)::[^\]]*\]/g);
+    const m = [...masked.matchAll(TAG_RE)].find((x) => x[1] === tag);
+    if (!m || m.index === undefined) return rest;
+    const end = m.index + m[0].length;
+    const start = end - tag.length - 1;
+    const before = rest.slice(0, start).replace(/[ \t]+$/, '');
+    const after = rest.slice(end).replace(/^[ \t]+/, '');
+    rest = before && after ? `${before} ${after}` : before + after;
+  }
+};
+
+const addTag = (rest: string, tag: string): string => {
+  const at = metaStart(rest);
+  if (at === null) return `${rest.replace(/[ \t]+$/, '')} #${tag}`;
+  const head = rest.slice(0, at);
+  const tail = rest.slice(at);
+  return head ? `${head} #${tag}${tail}` : `#${tag}${/^[ \t]/.test(tail) ? '' : ' '}${tail}`;
+};
+
+/**
+ * タグを足し・外した行。足す位置は本文の末尾（`[due:: ]`・`[id:: ]`・行末の ^blockid の前）で、すでにあるタグは足さない。
+ * 外すときはその `#タグ` だけを消して前後の空白を 1 つにする（リンクの中の `#` には触らない）。
+ * タグの変更があり、元の行に ID が無く newId があれば、その ID も付ける。変更が無ければ元の行をそのまま返す
+ */
+export const editTagsLine = (line: string, add: string[], remove: string[], newId?: string): string => {
+  const m = line.match(CHECKBOX_RE);
+  if (!m) throw new InvalidInputError('チェックボックス行ではありません');
+  const adds = add.map(normalizeTag);
+  const removes = remove.map(normalizeTag);
+  let rest = line.slice(m[0].length);
+  for (const tag of removes) rest = removeTag(rest, tag);
+  for (const tag of adds) {
+    if (!parseTask(`${m[0]}${rest}`).tags.includes(tag)) rest = addTag(rest, tag);
+  }
+  const out = `${m[0]}${rest}`;
+  if (out === line) return line;
+  if (!parseTask(out).body) throw new InvalidInputError('タグを外すと本文が空になります');
+  return newId ? withTaskId(out, newId) : out;
+};
+
 /** 新規 Todo 行を組み立てる。id があれば `[due:: ]` の後ろに付ける */
 export const newTaskLine = (body: string, due: string | null, id?: string): string => {
   assertSingleLine(body, '本文');
