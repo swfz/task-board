@@ -805,11 +805,14 @@ body.row-dragging * {
 .drop-line.show {
   visibility: visible;
 }
-/* 2 件以上を動かすときの件数。挿入線の右端に重ねる（挿入線と一緒に transform で動くので、ほかの要素は動かない） */
+/* 2 件以上を動かすときの件数。挿入線の中央に重ねる（挿入線と一緒に transform で動くので、ほかの要素は動かない）。
+   右端・左端だと、先頭の行の前に落とすときに「ノート順」の見出しの件数・見出しの文字に重なるので、どちらも無い中央に置く */
 .drop-line[data-count]:not([data-count=''])::after {
   content: attr(data-count);
   position: absolute;
-  right: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
   top: -9px;
   height: 18px;
   line-height: 18px;

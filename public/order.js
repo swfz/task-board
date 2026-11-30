@@ -43,3 +43,60 @@ export const rangeIds = (ids, anchor, id) => {
   if (a < 0) return [id];
   return ids.slice(Math.min(a, b), Math.max(a, b) + 1);
 };
+
+// ---- 複数選択の引き直し ----
+// タスクの id は「照合キー + 同じキーの中の通し番号」なので、同じ本文の行が複数あると、前の行の削除や外部の書き換えで
+// 同じ id が別の行を指すことがある。そこで複数選択は { id, line, raw }（id・行番号・行の全文）で持ち、一覧が変わるたびに引き直す
+
+/** タスクから複数選択の 1 件を作る */
+export const pickEntry = (t) => ({ id: t.id, line: t.line, raw: t.raw });
+
+/** find で引けたタスクを複数選択の形に直す。引けないものは外し、2 件が同じタスクに当たったら 1 件にまとめる */
+const collect = (entries, find) => {
+  const seen = new Set();
+  const out = [];
+  for (const e of entries) {
+    const t = find(e);
+    if (!t || seen.has(t.id)) continue;
+    seen.add(t.id);
+    out.push(pickEntry(t));
+  }
+  return out;
+};
+
+/**
+ * 一覧（tasks）が外部の書き換え（ポーリング）などで変わった後の複数選択。何が変わったか分からないので、確かなものだけ残す。
+ * 1. 同じ id のタスクが同じ行にある（完了・期限の書き換えでは id も行も変わらない）
+ * 2. 同じ全文のタスクが一覧に 1 つだけある（前に行が増減して行番号・id がずれた）
+ * 同じ全文の行が複数あって 1 に当たらないもの（どれを指すか決められない）は外す。
+ * 何も変わらなければ同じ配列を返す（再描画させない）
+ */
+export const resolvePicked = (entries, tasks) => {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const rawCount = new Map();
+  for (const t of tasks) rawCount.set(t.raw, (rawCount.get(t.raw) ?? 0) + 1);
+  const out = collect(entries, (e) => {
+    const same = byId.get(e.id);
+    if (same && same.line === e.line) return same;
+    return rawCount.get(e.raw) === 1 ? tasks.find((x) => x.raw === e.raw) : undefined;
+  });
+  const unchanged =
+    out.length === entries.length &&
+    out.every((e, i) => e.id === entries[i].id && e.line === entries[i].line && e.raw === entries[i].raw);
+  return unchanged ? entries : out;
+};
+
+/**
+ * line 行目から count 行のブロック（タスク行とサブ項目）を消した後の複数選択。消したタスクは外し、後ろの行番号を count だけ詰めて、
+ * 消した後の一覧（tasks）の同じ行・同じ全文のタスクへ付け替える（同じ本文の行どうしで番号がずれた id もこれで追える）。引けないものは外す
+ */
+export const pickedAfterRemove = (entries, line, count, tasks) => {
+  const byLine = new Map(tasks.map((t) => [t.line, t]));
+  return collect(
+    entries.filter((e) => e.line !== line),
+    (e) => {
+      const t = byLine.get(e.line > line ? e.line - count : e.line);
+      return t && t.raw === e.raw ? t : undefined;
+    },
+  );
+};

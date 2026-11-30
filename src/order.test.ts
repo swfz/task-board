@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isIdentity, moveBlocksBefore, rangeIds, stepBlocks } from '../public/order.js';
+import {
+  isIdentity,
+  moveBlocksBefore,
+  pickedAfterRemove,
+  pickEntry,
+  rangeIds,
+  resolvePicked,
+  stepBlocks,
+} from '../public/order.js';
 import { reorderLines } from './vault.ts';
 
 test('moveBlocksBefore: 1 件なら従来の「i 番目を j 番目の前へ」と同じ', () => {
@@ -82,4 +90,53 @@ test('reorderLines + moveBlocksBefore: サブ項目は付いて動き、間の�
     '    - c1',
     '- [ ] E',
   ]);
+});
+
+// 同じ本文「S」が複数ある一覧。id は「キー + 同じキーの中の通し番号」
+const K = (n: number) => `S\u0000${n}`;
+const t = (id: string, line: number, raw: string) => ({ id, line, raw });
+
+test('resolvePicked: 何も変わらなければ同じ配列を返す', () => {
+  const tasks = [t('A\u00000', 3, '- [ ] A'), t(K(0), 4, '- [ ] S'), t(K(1), 5, '- [ ] S')];
+  const picked = [pickEntry(tasks[0]), pickEntry(tasks[2])];
+  assert.equal(resolvePicked(picked, tasks), picked);
+});
+
+test('pickedAfterRemove: 前の同じ本文の行を消しても、後ろの選択は同じタスクを指す', () => {
+  const before = [t(K(0), 3, '- [ ] S'), t('B\u00000', 4, '- [ ] B'), t(K(1), 5, '- [ ] S'), t(K(2), 6, '- [ ] S')];
+  const picked = [pickEntry(before[1]), pickEntry(before[3])];
+  // 3 行目（S の 1 つ目）を消す。後ろの S は番号が 1 つずつ繰り上がる
+  const after = [t('B\u00000', 3, '- [ ] B'), t(K(0), 4, '- [ ] S'), t(K(1), 5, '- [ ] S')];
+  const got = pickedAfterRemove(picked, 3, 1, after);
+  assert.deepEqual(got, [pickEntry(after[0]), pickEntry(after[2])]);
+  // 付け替えた後はポーリングの引き直しでも変わらない
+  assert.equal(resolvePicked(got, after), got);
+});
+
+test('pickedAfterRemove: 消したタスクは外し、サブ項目の行数ぶん後ろを詰める', () => {
+  const picked = [t('A', 3, 'a'), t('B', 6, 'b'), t('C', 1, 'c')];
+  const after = [t('C', 1, 'c'), t('B2', 3, 'b')];
+  assert.deepEqual(pickedAfterRemove(picked, 3, 3, after), [t('B2', 3, 'b'), t('C', 1, 'c')]);
+});
+
+test('resolvePicked: 外部の書き換えで行がずれたとき、全文が一意なら付け替え、同じ全文が複数あれば外す', () => {
+  const before = [t('A\u00000', 3, '- [ ] A'), t(K(0), 4, '- [ ] S'), t(K(1), 5, '- [ ] S')];
+  const picked = [pickEntry(before[0]), pickEntry(before[2])];
+  // 先頭に行が 1 つ増えて全体が 1 行ずれた。5 行目には別の S（元の 4 行目）が来ている
+  const after = [t('X\u00000', 3, '- [ ] X'), t('A\u00000', 4, '- [ ] A'), t(K(0), 5, '- [ ] S'), t(K(1), 6, '- [ ] S')];
+  // A は一意なので付け替える。S は 2 つあってどれか決められないので外す（別の S を指さない）
+  assert.deepEqual(resolvePicked(picked, after), [pickEntry(after[1])]);
+});
+
+test('resolvePicked: 外部で前の同じ本文の行が消えたら、id の番号がずれた後ろの S は外す（別の S を指さない）', () => {
+  const before = [t(K(0), 3, '- [ ] S'), t(K(1), 4, '- [ ] S'), t(K(2), 5, '- [ ] S'), t('B\u00000', 6, '- [ ] B')];
+  const picked = [pickEntry(before[2]), pickEntry(before[3])];
+  const after = [t(K(0), 3, '- [ ] S'), t(K(1), 4, '- [ ] S'), t('B\u00000', 5, '- [ ] B')];
+  assert.deepEqual(resolvePicked(picked, after), [pickEntry(after[2])]);
+});
+
+test('resolvePicked: 消えたタスクは外し、完了の切り替え（id と行は同じ）では全文を新しくする', () => {
+  const picked = [t('A\u00000', 3, '- [ ] A'), t('B\u00000', 4, '- [ ] B')];
+  const after = [t('A\u00000', 3, '- [x] A')];
+  assert.deepEqual(resolvePicked(picked, after), [t('A\u00000', 3, '- [x] A')]);
 });

@@ -15,7 +15,15 @@ import {
 } from 'https://unpkg.com/htm@3.1.1/preact/standalone.module.js';
 import { marked } from 'https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.esm.js';
 import DOMPurify from 'https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.es.mjs';
-import { isIdentity, moveBlocksBefore, rangeIds, stepBlocks } from './order.js';
+import {
+  isIdentity,
+  moveBlocksBefore,
+  pickedAfterRemove,
+  pickEntry,
+  rangeIds,
+  resolvePicked,
+  stepBlocks,
+} from './order.js';
 
 const POLL_MS = 2000;
 const GROUPS = [
@@ -438,6 +446,8 @@ class TaskRow extends Pure {
           }
           e.stopPropagation();
           actions.toggle(task);
+          // フォーカスを残すと Esc・Alt+↑↓ が入力欄扱いで効かないので外す
+          e.currentTarget.blur();
         }}
       />
       <span class="body" title=${task.body}>${wikiText(stripTags(task.body))}</span>
@@ -1176,7 +1186,8 @@ const App = () => {
   // { kind: 'task' | 'orphan', id, line, slot }。slot はユーザーが行を選び直したときだけ変わる（詳細ペインの key）
   const [selected, setSelected] = useState(null);
   const slotRef = useRef(0);
-  // 複数選択しているタスクの id（2 件以上のときだけ使う。1 件以下なら [] にし、選択は selected だけで表す）。
+  // 複数選択しているタスクの { id, line, raw }（2 件以上のときだけ使う。1 件以下なら [] にし、選択は selected だけで表す）。
+  // 同じ本文の行どうしでは id が並びでずれるので、id だけでなく行番号と全文も持ち、一覧が変わるたびに引き直す（resolvePicked）。
   // 詳細ペインに出すのは selected（最後にクリックした行）。anchorRef は Shift+クリックの範囲の起点
   const [picked, setPicked] = useState([]);
   const anchorRef = useRef(null);
@@ -1306,9 +1317,9 @@ const App = () => {
               if (cand && sameBlock(cand, t)) moved.set(t.id, cand);
             });
             if (multi) {
-              // 複数選択はそのまま、新しい id へ付け替える。詳細ペインの行も付け替える（slot は保つ）
-              const ids = tasks.map((t) => moved.get(t.id)?.id).filter(Boolean);
-              setPicked(ids.length > 1 ? ids : []);
+              // 複数選択はそのまま、新しい id・行番号へ付け替える。詳細ペインの行も付け替える（slot は保つ）
+              const es = tasks.map((t) => moved.get(t.id)).filter(Boolean).map(pickEntry);
+              setPicked(es.length > 1 ? es : []);
               setSelected((sel) => {
                 const m = sel?.kind === 'task' ? moved.get(sel.id) : null;
                 return m ? { ...sel, id: m.id, line: m.line } : sel;
@@ -1353,7 +1364,8 @@ const App = () => {
     /** 複数選択の各ブロックを、選んでいない隣のブロックと入れ替えて 1 つずつ動かす（端に達した塊は止まる） */
     const step = async (direction) => {
       const s = stateRef.current;
-      if (moving || !s?.note) return false;
+      // ほかの書き込み中に送ると、古い blocks のまま 409 になるので受け付けない
+      if (!idle() || moving || !s?.note) return false;
       const idx = selRef.current.picked.map((id) => s.tasks.findIndex((t) => t.id === id));
       if (idx.length === 0 || idx.some((i) => i < 0)) return false;
       return applyOrder(s, idx, stepBlocks(s.tasks.length, idx, direction));
@@ -1374,17 +1386,19 @@ const App = () => {
     });
     const lineOf = (id) => stateRef.current?.tasks.find((x) => x.id === id)?.line ?? -1;
     const focus = (id) => setSelected({ kind: 'task', id, line: lineOf(id), slot: ++slotRef.current });
-    // タグ・本文の書き換えで id が変わった行は、行番号で新しい id へ付け替える（書き込み前の一覧で行番号を引く）
+    /** ids（今の一覧の id）を複数選択にする。2 件未満なら複数選択なし */
+    const pickIds = (ids) => {
+      const tasks = stateRef.current?.tasks ?? [];
+      const es = ids.map((id) => tasks.find((t) => t.id === id)).filter(Boolean).map(pickEntry);
+      setPicked(es.length > 1 ? es : []);
+    };
+    // タグ・本文の書き換えで id と全文が変わった行は、行番号で新しいタスクへ付け替える（行番号は変わらない）
     const remapPicked = (n) => {
-      const old = stateRef.current?.tasks ?? [];
-      setPicked((p) =>
-        p.length === 0
-          ? p
-          : p.map((id) => {
-              const o = old.find((t) => t.id === id);
-              return (o && n.tasks?.find((t) => t.line === o.line)?.id) ?? id;
-            })
-      );
+      setPicked((p) => {
+        if (p.length === 0) return p;
+        const es = p.map((e) => n.tasks?.find((t) => t.line === e.line)).filter(Boolean).map(pickEntry);
+        return es.length > 1 ? es : [];
+      });
     };
     return {
       reorder,
@@ -1399,21 +1413,19 @@ const App = () => {
         if (e?.shiftKey) {
           // アンカーが一覧に無い（編集・並べ替えで id が変わった）ときは、詳細ペインの行を起点にする
           const anchor = visible.includes(anchorRef.current) ? anchorRef.current : primaryId;
-          const range = rangeIds(visible, anchor, id);
-          setPicked(range.length > 1 ? range : []);
+          pickIds(rangeIds(visible, anchor, id));
           focus(id);
           return;
         }
         anchorRef.current = id;
         if (e?.ctrlKey || e?.metaKey) {
           if (!cur.includes(id)) {
-            const next = [...cur, id];
-            setPicked(next.length > 1 ? next : []);
+            pickIds([...cur, id]);
             focus(id);
             return;
           }
           const rest = cur.filter((x) => x !== id);
-          setPicked(rest.length > 1 ? rest : []);
+          pickIds(rest);
           // 詳細ペインの行を外したら、残りの最後の行を出す。何も残らなければ選択なし
           if (rest.length === 0) setSelected(null);
           else if (primaryId === id) focus(rest[rest.length - 1]);
@@ -1436,8 +1448,16 @@ const App = () => {
         const next = await run(
           () => api.post('/api/task/delete', { ...target(task), children: task.children }),
           '削除しました',
-          // 同じ行番号の別タスクへ選択が移らないよう、選択を外す
-          () => setSelected(null),
+          (n) => {
+            // 同じ行番号の別タスクへ選択が移らないよう、選択を外す
+            setSelected(null);
+            // 複数選択は、消したタスクを外し、後ろの行番号を詰めて付け替える（前にある同じ本文の行を消すと、後ろの id の番号がずれる）
+            setPicked((p) => {
+              if (p.length === 0) return p;
+              const es = pickedAfterRemove(p, task.line, 1 + task.children.length, n.tasks ?? []);
+              return es.length > 1 ? es : [];
+            });
+          },
         );
         return !!next;
       },
@@ -1605,17 +1625,18 @@ const App = () => {
       setSelected((s) => ({ ...s, id: selectedTask.id, line: selectedTask.line }));
     }
   }, [selectedTask?.id, selectedTask?.line]);
-  // 一覧が更新されて消えたタスクは、複数選択から外す
+  // 一覧が更新されたら（ポーリングでの外部の書き換えなど）複数選択を引き直す。同じ id・同じ行か、全文が一意なものだけ残し、
+  // どれを指すか決められないもの（同じ本文の行が複数あり、行番号もずれた）と消えたものは外す。変わらなければ同じ配列のまま
   useEffect(() => {
     if (!state || picked.length === 0) return;
-    const ids = new Set(state.tasks.map((t) => t.id));
-    const keep = picked.filter((id) => ids.has(id));
-    if (keep.length !== picked.length) setPicked(keep.length > 1 ? keep : []);
+    const next = resolvePicked(picked, state.tasks);
+    if (next !== picked) setPicked(next.length > 1 ? next : []);
   }, [state?.tasks, picked]);
   // 選んでいる行（複数選択が無ければ詳細ペインの 1 行）。行には boolean で渡す（行は Pure なので Set は渡さない）
   const multi = picked.length > 1;
-  const pickedIds = multi ? picked : selectedTask ? [selectedTask.id] : [];
-  const pickedSet = useMemo(() => new Set(pickedIds), [multi ? picked : selectedTask?.id]);
+  const multiIds = useMemo(() => picked.map((e) => e.id), [picked]);
+  const pickedIds = multi ? multiIds : selectedTask ? [selectedTask.id] : [];
+  const pickedSet = useMemo(() => new Set(pickedIds), [multi ? multiIds : selectedTask?.id]);
   const draggingSet = useMemo(() => new Set(draggingIds ?? []), [draggingIds]);
   // Shift+クリックの範囲に使う表示順（期限別では各グループの順、完了は最後）
   const visible = view === 'note'
@@ -1627,7 +1648,7 @@ const App = () => {
   const lastIdx = (state?.tasks.length ?? 0) - 1;
   const selectedIdx = selectedTask ? state.tasks.indexOf(selectedTask) : -1;
   // 複数選択中の「上へ」「下へ」は、どれか 1 つでも動けるときだけ押せる
-  const pickedIdx = multi ? picked.map((id) => state.tasks.findIndex((t) => t.id === id)).filter((i) => i >= 0) : [];
+  const pickedIdx = multi ? multiIds.map((id) => state.tasks.findIndex((t) => t.id === id)).filter((i) => i >= 0) : [];
   const canUp = multi ? !isIdentity(stepBlocks(lastIdx + 1, pickedIdx, 'up')) : selectedIdx > 0;
   const canDown = multi ? !isIdentity(stepBlocks(lastIdx + 1, pickedIdx, 'down')) : selectedIdx >= 0 && selectedIdx < lastIdx;
   // 別のタスクを選んだら詳細ペインの中を先頭に戻す。1 カラム（スマホ幅）では詳細ペインまでスクロールする
