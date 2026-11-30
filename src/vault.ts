@@ -1,7 +1,10 @@
 // Vault のファイル操作。パスは必ず Vault 配下に正規化し、書き込みは対象の 1 行だけにする。
+// 改行コードは eol.ts の規則で扱う（読むときは `\r` を除き、書くときはファイルの改行コードを保つ）。
 
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { join, normalize, relative, sep } from 'node:path';
+import type { NoteLines } from './eol.ts';
+import { deleteLines, hasLineBreak, insertLines, joinLines, parseLines, splitLines } from './eol.ts';
 import { extractTaskIds } from './taskid.ts';
 import type { TodoBlock } from './todo.ts';
 import { blockSpan, DATE_RE, insertIndex, InvalidInputError, taskIdOf, todoBlocks, withTaskId } from './todo.ts';
@@ -11,7 +14,9 @@ export class NotFoundError extends Error {}
 
 export interface NoteFile {
   date: string;
+  /** ファイルの内容（改行コードはそのまま） */
   content: string;
+  /** 行（`\r` を除いたもの） */
   lines: string[];
   mtime: number;
 }
@@ -158,7 +163,7 @@ export class Vault {
     const cached = this.noteCache.get(date);
     if (cached && cached.mtime === st.mtimeMs && Buffer.byteLength(cached.content) === st.size) return cached;
     const content = await readFile(path, 'utf8');
-    const note = { date, content, lines: content.split('\n'), mtime: st.mtimeMs };
+    const note = { date, content, lines: splitLines(content), mtime: st.mtimeMs };
     this.noteCache.set(date, note);
     return note;
   }
@@ -207,19 +212,18 @@ export class Vault {
 
   /** 行番号と元の行の全文で対象を特定して 1 行だけ書き換える。一致しなければ ConflictError */
   async replaceLine(date: string, lineNo: number, original: string, next: string): Promise<void> {
-    if (/[\r\n]/.test(next)) throw new Error('改行を含む行は書けません');
+    if (hasLineBreak(next)) throw new Error('改行を含む行は書けません');
     const path = this.notePath(date);
     const content = await readFile(path, 'utf8');
-    const lines = content.split('\n');
+    const doc = parseLines(content);
+    const { lines } = doc;
     if (!Number.isInteger(lineNo) || lineNo < 0 || lineNo >= lines.length || lines[lineNo] !== original) {
       throw new ConflictError('ノートが外部で変更されています。再読み込みしてください');
     }
     if (original === next) return;
-    await this.backup(date, content);
-    await this.assertUnchanged(path, content);
-    lines[lineNo] = next;
-    await writeFile(path, lines.join('\n'));
-    this.noteCache.delete(date);
+    const nextLines = [...lines];
+    nextLines[lineNo] = next;
+    await this.writeIfChanged(date, path, content, { lines: nextLines, seps: doc.seps });
   }
 
   /**
@@ -229,7 +233,8 @@ export class Vault {
   async deleteTask(date: string, lineNo: number, original: string, children: string[]): Promise<void> {
     const path = this.notePath(date);
     const content = await readFile(path, 'utf8');
-    const lines = content.split('\n');
+    const doc = parseLines(content);
+    const { lines } = doc;
     if (!Number.isInteger(lineNo) || lineNo < 0 || lineNo >= lines.length || lines[lineNo] !== original) {
       throw new ConflictError('ノートが外部で変更されています。再読み込みしてください');
     }
@@ -239,11 +244,7 @@ export class Vault {
     if (current.length !== children.length || current.some((l, i) => l !== children[i])) {
       throw new ConflictError('サブ項目が外部で変更されています。再読み込みしてください');
     }
-    await this.backup(date, content);
-    await this.assertUnchanged(path, content);
-    lines.splice(start, end - start);
-    await writeFile(path, lines.join('\n'));
-    this.noteCache.delete(date);
+    await this.writeIfChanged(date, path, content, deleteLines(doc, start, end));
   }
 
   /**
@@ -254,7 +255,7 @@ export class Vault {
   async moveTask(date: string, direction: 'up' | 'down', task: BlockRef, neighbor: BlockRef): Promise<void> {
     const path = this.notePath(date);
     const content = await readFile(path, 'utf8');
-    const lines = content.split('\n');
+    const { lines, seps } = parseLines(content);
     const blocks = todoBlocks(lines);
     const idx = blocks.findIndex((b) => b.line === task.line);
     if (idx < 0 || !sameBlock(lines, task)) {
@@ -269,7 +270,7 @@ export class Vault {
     }
     const order = blocks.map((_, i) => i);
     [order[idx], order[j]] = [order[j], order[idx]];
-    await this.writeIfChanged(date, path, content, reorderLines(lines, order));
+    await this.writeIfChanged(date, path, content, { lines: reorderLines(lines, order), seps });
   }
 
   /**
@@ -282,11 +283,12 @@ export class Vault {
     assertPermutation(order, blocks.length);
     const path = this.notePath(date);
     const content = await readFile(path, 'utf8');
-    const lines = content.split('\n');
+    const { lines, seps } = parseLines(content);
     if (!sameBlocks(todoBlocks(lines), blocks)) {
       throw new ConflictError('ノートが外部で変更されています。再読み込みしてください');
     }
-    await this.writeIfChanged(date, path, content, reorderLines(lines, order));
+    // 行数は変わらないので、改行コードは位置ごとに元のまま（混在ファイルでは改行コードは行ではなく位置に残る）
+    await this.writeIfChanged(date, path, content, { lines: reorderLines(lines, order), seps });
   }
 
   /**
@@ -298,7 +300,7 @@ export class Vault {
   async applyTaskIds(date: string, blocks: BlockRef[], plan: TaskIdPlan[]): Promise<void> {
     const path = this.notePath(date);
     const content = await readFile(path, 'utf8');
-    const lines = content.split('\n');
+    const { lines, seps } = parseLines(content);
     if (!sameBlocks(todoBlocks(lines), blocks)) {
       throw new ConflictError('ノートが外部で変更されています。再読み込みしてください');
     }
@@ -308,7 +310,30 @@ export class Vault {
       if (!b || taskIdOf(b.original) !== null) throw new InvalidInputError(`${p.line + 1} 行目には ID を付けられません`);
       next[p.line] = withTaskId(b.original, p.id);
     }
-    await this.writeIfChanged(date, path, content, next);
+    await this.writeIfChanged(date, path, content, { lines: next, seps });
+  }
+
+  /**
+   * 過去のノートの遡り付与（`pnpm assign-ids -- --backfill`）用。読んだ時点の内容（expected）から、
+   * `## Todo` のトップレベルのタスク行だけを edits のとおり書き換え、1 回で書く。
+   * 今のファイルが expected と違えば ConflictError（呼び出し側で「変更されていたため飛ばした」として数える）。
+   * 編集の対象がトップレベルのタスク行でない・元の行と違う・改行を含むなら InvalidInputError。
+   * 何も変わらなければ書かない（バックアップも取らない）
+   */
+  async rewriteTaskLines(date: string, expected: string, edits: { line: number; original: string; next: string }[]): Promise<void> {
+    const path = this.notePath(date);
+    const content = await readFile(path, 'utf8');
+    if (content !== expected) throw new ConflictError('ノートが外部で変更されています');
+    const { lines, seps } = parseLines(content);
+    const taskLines = new Set(todoBlocks(lines).map((b) => b.line));
+    const next = [...lines];
+    for (const e of edits) {
+      if (!taskLines.has(e.line) || lines[e.line] !== e.original || hasLineBreak(e.next)) {
+        throw new InvalidInputError(`${e.line + 1} 行目は書き換えられません`);
+      }
+      next[e.line] = e.next;
+    }
+    await this.writeIfChanged(date, path, content, { lines: next, seps });
   }
 
   /** 全デイリーノートに書かれている `[id:: ]` の値（重複の確認用。Todo の範囲に限らない） */
@@ -326,9 +351,12 @@ export class Vault {
     return out;
   }
 
-  /** 書き換え後の行が元と同じなら何もしない。違えばバックアップを取り、読んだ時点から変わっていないことを確かめて書く */
-  private async writeIfChanged(date: string, path: string, content: string, next: string[]): Promise<void> {
-    const text = next.join('\n');
+  /**
+   * 書き換え後の行を元の区切り（改行コード）で繋ぎ、元と同じなら何もしない。
+   * 違えばバックアップを取り、読んだ時点から変わっていないことを確かめて書く
+   */
+  private async writeIfChanged(date: string, path: string, content: string, next: NoteLines): Promise<void> {
+    const text = joinLines(next);
     if (text === content) return;
     await this.backup(date, content);
     await this.assertUnchanged(path, content);
@@ -338,17 +366,13 @@ export class Vault {
 
   /** `## Todo` のリスト末尾（carry-todos と同じ位置）に 1 行追加する */
   async insertTask(date: string, line: string): Promise<number> {
-    if (/[\r\n]/.test(line)) throw new Error('改行を含む行は書けません');
+    if (hasLineBreak(line)) throw new Error('改行を含む行は書けません');
     const path = this.notePath(date);
     const content = await readFile(path, 'utf8');
-    const lines = content.split('\n');
-    const at = insertIndex(lines);
+    const doc = parseLines(content);
+    const at = insertIndex(doc.lines);
     if (at === null) throw new NotFoundError('「## Todo」見出しがありません');
-    await this.backup(date, content);
-    await this.assertUnchanged(path, content);
-    lines.splice(at, 0, line);
-    await writeFile(path, lines.join('\n'));
-    this.noteCache.delete(date);
+    await this.writeIfChanged(date, path, content, insertLines(doc, at, [line]));
     return at;
   }
 
@@ -417,7 +441,8 @@ export class Vault {
   async readVaultNote(rel: string): Promise<string> {
     const abs = this.safePath(rel);
     if (!abs || !abs.endsWith('.md') || !(await this.isFile(abs))) throw new NotFoundError(`ノートがありません: ${rel}`);
-    return await readFile(abs, 'utf8');
+    // 表示用。画面（frontmatter の除去など）は LF 前提なので、CRLF を LF にして返す
+    return splitLines(await readFile(abs, 'utf8')).join('\n');
   }
 
   async statVaultNote(rel: string): Promise<number | null> {

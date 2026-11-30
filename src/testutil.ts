@@ -28,3 +28,25 @@ export const makeIdFixture = async (): Promise<{ dir: string; vault: string; con
   await cp(join(src, 'contexts'), join(dir, 'contexts'), { recursive: true });
   return { dir, vault: join(dir, 'vault'), contexts: join(dir, 'contexts'), backup: join(dir, 'backup') };
 };
+
+/** 過去のノートへの遡り付与（--backfill）の確認用フィクスチャ（fixtures/backfill/）の複製。コンテキストは空 */
+export const makeBackfillFixture = async (): Promise<{ dir: string; vault: string; contexts: string; backup: string }> => {
+  const dir = await tempDir();
+  const src = fileURLToPath(new URL('../fixtures/backfill/', import.meta.url));
+  await cp(join(src, 'vault'), join(dir, 'vault'), { recursive: true });
+  return { dir, vault: join(dir, 'vault'), contexts: join(dir, 'contexts'), backup: join(dir, 'backup') };
+};
+
+/** CRLF のノートの確認用フィクスチャ（fixtures/crlf/）の複製。LF と CRLF のノートが交互・連続して並ぶ。コンテキストは空 */
+export const makeCrlfFixture = async (): Promise<{ dir: string; vault: string; contexts: string; backup: string }> => {
+  const dir = await tempDir();
+  const src = fileURLToPath(new URL('../fixtures/crlf/', import.meta.url));
+  await cp(join(src, 'vault'), join(dir, 'vault'), { recursive: true });
+  return { dir, vault: join(dir, 'vault'), contexts: join(dir, 'contexts'), backup: join(dir, 'backup') };
+};
+
+/** 改行の数え方（`\r\n` の数・`\r` を伴わない `\n` の数・`\r\r` の有無） */
+export const eolCounts = (text: string): { crlf: number; lf: number; doubleCr: boolean } => {
+  const crlf = (text.match(/\r\n/g) ?? []).length;
+  return { crlf, lf: (text.match(/\n/g) ?? []).length - crlf, doubleCr: text.includes('\r\r') };
+};
