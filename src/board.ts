@@ -1,0 +1,243 @@
+// 画面に出す状態を組み立てる。内容が変わったときだけ version を進める。
+// 書き込みと状態の再構築は同じ直列キューで実行し、途中の状態で照合しないようにする。
+
+import type { ContextStore, TaskContext } from './context.ts';
+import type { DueGroup } from './todo.ts';
+import type { PastDone } from './match.ts';
+import { reconcile, topCandidates } from './match.ts';
+import { dueGroup, localDate, parseTask, shiftDate, todoBlocks } from './todo.ts';
+import type { Vault } from './vault.ts';
+
+export const PAST_DONE_DAYS = 14;
+const LINK_CACHE_MS = 30_000;
+
+export interface LinkInfo {
+  target: string;
+  path: string | null;
+  mtime: number | null;
+}
+
+export interface TaskView {
+  /** 選択状態の保持用。キー + 同じキーの中での出現順 */
+  id: string;
+  line: number;
+  raw: string;
+  status: string;
+  checked: boolean;
+  body: string;
+  key: string;
+  due: string | null;
+  group: DueGroup;
+  /** 行の `[id:: ]`。無ければ null */
+  taskId: string | null;
+  /** 同じ ID が 2 行以上に書かれている（先頭の行だけを ID で紐付ける） */
+  duplicateId: boolean;
+  blockId: string | null;
+  links: LinkInfo[];
+  tags: string[];
+  children: string[];
+  contextId: string | null;
+}
+
+export interface OrphanView {
+  id: string;
+  task: string;
+  updated: string;
+  candidates: { taskId: string; body: string; score: number }[];
+}
+
+export interface BoardState {
+  version: number;
+  today: string;
+  vaultName: string;
+  note: { date: string; obsidianUrl: string } | null;
+  tasks: TaskView[];
+  orphans: OrphanView[];
+  contexts: Record<string, Pick<TaskContext, 'id' | 'task' | 'taskId' | 'status' | 'updated' | 'body' | 'log'>>;
+  unresolvedLinks: number;
+  /** ID の無いタスクの件数（「ID を振る」の対象） */
+  missingIds: number;
+  /** 2 行以上に書かれている ID */
+  duplicateIds: string[];
+}
+
+/** 照合でコンテキストが付きうる行か（同じキーの先頭の行、または行の ID の先頭の行） */
+export const isBindable = (tasks: TaskView[], t: TaskView): boolean =>
+  tasks.find((x) => x.key === t.key) === t || (!!t.taskId && tasks.find((x) => x.taskId === t.taskId) === t);
+
+export class Board {
+  private queue: Promise<unknown> = Promise.resolve();
+  private state: BoardState | null = null;
+  private lastJson = '';
+  private version = 0;
+  private linkCache = new Map<string, { path: string | null; at: number }>();
+
+  readonly vault: Vault;
+  readonly store: ContextStore;
+  readonly vaultName: string;
+  readonly today: () => string;
+
+  constructor(vault: Vault, store: ContextStore, vaultName: string, today: () => string = () => localDate()) {
+    this.vault = vault;
+    this.store = store;
+    this.vaultName = vaultName;
+    this.today = today;
+  }
+
+  /** 書き込みや再構築を直列に実行する */
+  run<T>(fn: () => Promise<T>): Promise<T> {
+    const p = this.queue.then(fn, fn);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
+  current(): BoardState | null {
+    return this.state;
+  }
+
+  refresh(): Promise<BoardState> {
+    return this.run(() => this.rebuild());
+  }
+
+  private async resolve(target: string): Promise<LinkInfo> {
+    const now = Date.now();
+    let hit = this.linkCache.get(target);
+    if (!hit || now - hit.at > LINK_CACHE_MS) {
+      hit = { path: await this.vault.resolveLink(target), at: now };
+      this.linkCache.set(target, hit);
+    }
+    const mtime = hit.path ? await this.vault.statVaultNote(hit.path) : null;
+    return { target, path: hit.path, mtime };
+  }
+
+  /** 過去 PAST_DONE_DAYS 日分のデイリーノートにある完了行のキーと ID */
+  private async pastDone(today: string): Promise<PastDone> {
+    const from = shiftDate(today, -PAST_DONE_DAYS);
+    const dates = (await this.vault.listDates()).filter((d) => d >= from && d <= today);
+    const keys = new Set<string>();
+    const ids = new Set<string>();
+    for (const d of dates) {
+      const note = await this.vault.readNote(d);
+      for (const b of todoBlocks(note.lines)) {
+        const t = parseTask(b.raw);
+        if (t.status !== 'x' && t.status !== 'X') continue;
+        keys.add(t.key);
+        if (t.taskId) ids.add(t.taskId);
+      }
+    }
+    return { keys, ids };
+  }
+
+  /** 直列キューの中から呼ぶこと */
+  async rebuild(): Promise<BoardState> {
+    const today = this.today();
+    const date = await this.vault.findLatest(today);
+    const tasks: TaskView[] = [];
+    if (date) {
+      const note = await this.vault.readNote(date);
+      const seen = new Map<string, number>();
+      for (const b of todoBlocks(note.lines)) {
+        const t = parseTask(b.raw);
+        const n = seen.get(t.key) ?? 0;
+        seen.set(t.key, n + 1);
+        const links: LinkInfo[] = [];
+        for (const target of t.links) links.push(await this.resolve(target));
+        tasks.push({
+          id: `${t.key}\u0000${n}`,
+          line: b.line,
+          raw: b.raw,
+          status: t.status,
+          checked: t.checked,
+          body: t.body,
+          key: t.key,
+          due: t.due,
+          group: dueGroup(t.due, today),
+          taskId: t.taskId,
+          duplicateId: false,
+          blockId: t.blockId,
+          links,
+          tags: t.tags,
+          children: b.children,
+          contextId: null,
+        });
+      }
+    }
+
+    let contexts = await this.store.list();
+    const firstPass = reconcile(tasks, contexts);
+    // 未紐付けになりそうなものがあるときだけ、過去のノートを探す
+    const needPast = firstPass.changes.some((c) => c.status === 'orphan') || firstPass.orphans.length > 0;
+    const result = needPast ? reconcile(tasks, contexts, await this.pastDone(today)) : firstPass;
+    if (result.changes.length > 0 || result.bindings.length > 0) {
+      // 照合による自動更新では updated を進めない
+      for (const ch of result.changes) await this.store.update(ch.id, { status: ch.status }, false);
+      for (const b of result.bindings) {
+        await this.store.update(
+          b.id,
+          { ...(b.task !== undefined ? { task: b.task } : {}), ...(b.taskId !== undefined ? { taskId: b.taskId } : {}) },
+          false,
+        );
+      }
+      contexts = await this.store.list();
+    }
+    for (const [idx, c] of result.linked) tasks[idx].contextId = c.id;
+    const dupIds = new Set(result.duplicateIds);
+    for (const t of tasks) t.duplicateId = !!t.taskId && dupIds.has(t.taskId);
+
+    // 再紐付けの候補は、コンテキストの無いタスクのうち、照合で付く行（同じキーの先頭の行か、その ID の先頭の行）だけ
+    const free = tasks
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => t.contextId === null && isBindable(tasks, t));
+    const orphans: OrphanView[] = result.orphans.map((c) => ({
+      id: c.id,
+      task: c.task,
+      updated: c.updated,
+      candidates: topCandidates(c.task, free.map(({ t }) => t)).map(({ index, score }) => ({
+        taskId: free[index].t.id,
+        body: free[index].t.body,
+        score: Math.round(score * 100) / 100,
+      })),
+    }));
+
+    const ctxMap: BoardState['contexts'] = {};
+    for (const c of contexts) {
+      ctxMap[c.id] = {
+        id: c.id,
+        task: c.task,
+        ...(c.taskId ? { taskId: c.taskId } : {}),
+        status: c.status,
+        updated: c.updated,
+        body: c.body,
+        log: c.log,
+      };
+    }
+
+    const body = {
+      today,
+      vaultName: this.vaultName,
+      note: date
+        ? {
+          date,
+          obsidianUrl: `obsidian://open?vault=${encodeURIComponent(this.vaultName)}&file=daily_note/${date}`,
+        }
+        : null,
+      tasks,
+      orphans,
+      contexts: ctxMap,
+      unresolvedLinks: tasks.reduce((n, t) => n + t.links.filter((l) => !l.path).length, 0),
+      missingIds: tasks.filter((t) => !t.taskId).length,
+      duplicateIds: result.duplicateIds,
+    };
+    const json = JSON.stringify(body);
+    if (json !== this.lastJson || !this.state) {
+      this.lastJson = json;
+      this.version++;
+      this.state = { version: this.version, ...body };
+    }
+    return this.state;
+  }
+
+  findTask(id: string): TaskView | undefined {
+    return this.state?.tasks.find((t) => t.id === id);
+  }
+}

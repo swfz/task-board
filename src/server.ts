@@ -1,0 +1,469 @@
+// Obsidian デイリーノートの Todo を Web で見て操作するローカルサーバー。
+// 127.0.0.1 だけに bind し、書き込み系 API は Origin が自分自身のときだけ受け付ける。
+
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { homedir } from 'node:os';
+import { basename, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { BoardState } from './board.ts';
+import { Board, isBindable } from './board.ts';
+import { ContextStore, ID_RE, InvalidLogError, LOG_ID_RE, LogFormatError, newLogEntry } from './context.ts';
+import { HistoryService } from './history.ts';
+import { contextToFollow } from './match.ts';
+import { taskIdGenerator } from './taskid.ts';
+import {
+  DATE_RE,
+  editBodyLine,
+  InvalidInputError,
+  newTaskLine,
+  normalizeKey,
+  setDueLine,
+  taskIdOf,
+  toggleLine,
+  withTaskId,
+} from './todo.ts';
+import type { BlockRef } from './vault.ts';
+import { assertPermutation, ConflictError, NotFoundError, planTaskIds, Vault } from './vault.ts';
+
+const env = process.env;
+const CONFIG = {
+  vault: env.OBSIDIAN_VAULT ?? '/path/to/obsidian-vault',
+  contextDir: env.TASK_CONTEXT_DIR ?? join(homedir(), '.local/share/task-context'),
+  backupDir: env.TASK_BOARD_BACKUP_DIR ?? join(homedir(), 'tmp/task-board'),
+  port: Number(env.PORT ?? 48731),
+  pollMs: Number(env.POLL_INTERVAL_MS ?? 2000),
+};
+const MAX_BODY_BYTES = 1024 * 1024;
+
+const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
+const STATIC: Record<string, string> = {
+  '/': 'index.html',
+  '/app.js': 'app.js',
+  '/style.css': 'style.css',
+  '/favicon.svg': 'favicon.svg',
+};
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
+
+const vault = new Vault(CONFIG.vault, CONFIG.backupDir);
+const store = new ContextStore(CONFIG.contextDir);
+const board = new Board(vault, store, basename(vault.root));
+const history = new HistoryService(vault);
+
+const ALLOWED_HOSTS = new Set([`127.0.0.1:${CONFIG.port}`, `localhost:${CONFIG.port}`]);
+const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((h) => `http://${h}`));
+
+class HttpError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+interface Reply {
+  status: number;
+  body: string | Buffer;
+  type: string;
+}
+
+const json = (body: unknown, status = 200): Reply => ({
+  status,
+  body: JSON.stringify(body),
+  type: 'application/json; charset=utf-8',
+});
+
+const str = (v: unknown, label: string): string => {
+  if (typeof v !== 'string') throw new HttpError(400, `${label} がありません`);
+  return v;
+};
+
+interface LineTarget {
+  date: string;
+  line: number;
+  original: string;
+}
+
+const lineTarget = (b: Record<string, unknown>): LineTarget => {
+  const date = str(b.date, 'date');
+  if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
+  const line = b.line;
+  if (typeof line !== 'number' || !Number.isInteger(line) || line < 0) throw new HttpError(400, 'line が不正です');
+  return { date, line, original: str(b.original, 'original') };
+};
+
+const blockRef = (v: unknown, label: string): BlockRef => {
+  if (!v || typeof v !== 'object') throw new HttpError(400, `${label} がありません`);
+  const b = v as Record<string, unknown>;
+  const line = b.line;
+  if (typeof line !== 'number' || !Number.isInteger(line) || line < 0) throw new HttpError(400, `${label}.line が不正です`);
+  const children = b.children;
+  if (!Array.isArray(children) || !children.every((c) => typeof c === 'string')) {
+    throw new HttpError(400, `${label}.children が不正です`);
+  }
+  return { line, original: str(b.original, `${label}.original`), children };
+};
+
+/**
+ * コンテキストの ID。id が無ければ key で既存を探し、それも無ければ initialBody の本文で作る。
+ * key で探すのは、今の一覧でどの行にも紐付いていないものだけ（同じ本文の別の行のコンテキストを奪わない）。
+ * 新しく作るときは taskId（行の ID）を記録する
+ */
+const contextFor = async (body: Record<string, unknown>, initialBody = '', taskId?: string): Promise<string> => {
+  const id = body.id;
+  if (typeof id === 'string' && id !== '') {
+    if (!ID_RE.test(id)) throw new HttpError(400, 'id が不正です');
+    return id;
+  }
+  const key = str(body.key, 'key').trim();
+  if (!key) throw new HttpError(400, 'key が空です');
+  const linked = new Set((board.current()?.tasks ?? []).map((t) => t.contextId).filter((x) => x !== null));
+  const exists = (await store.list()).find((c) => c.task === key && !linked.has(c.id));
+  return exists ? exists.id : (await store.create(key, initialBody, [], taskId)).id;
+};
+
+/** 行の ID を、コンテキストに記録してよい ID として返す（今の一覧でその ID の先頭行のときだけ。重複 ID の 2 行目は null） */
+const recordableLineId = (t: LineTarget | null): string | null => {
+  const id = t ? taskIdOf(t.original) : null;
+  if (!t || !id) return null;
+  const first = board.current()?.tasks.find((x) => x.taskId === id);
+  return first && first.line === t.line && first.raw === t.original ? id : null;
+};
+
+/**
+ * 既存のコンテキストに新しく付けた行の ID を記録してよいか。
+ * コンテキストが ID を持っていない、または持っている ID の行が今の一覧に無いときだけ（別の行の紐付けを動かさない）
+ */
+const canRecordTaskId = async (contextId: string): Promise<boolean> => {
+  const c = await store.get(contextId);
+  if (!c) return false;
+  return !c.taskId || !(board.current()?.tasks ?? []).some((t) => t.taskId === c.taskId);
+};
+
+/** 使用済みを集めて、続けて採番できる関数を返す（直列キューの中で呼ぶ） */
+const idGenerator = () => taskIdGenerator({ vault, store });
+
+/** task: { date, line, original } があれば対象の行（作業ログ・コンテキストの保存で、行に ID を付けるため。任意） */
+const optionalTarget = (v: unknown): LineTarget | null => {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'task が不正です');
+  const t = lineTarget(v as Record<string, unknown>);
+  if (!t.original.startsWith('- [')) throw new HttpError(400, 'original がタスク行ではありません');
+  return t;
+};
+
+/**
+ * 対象の行に ID が無ければ付ける（replaceLine なので、行が変わっていれば 409・バックアップあり）。
+ * 新しく付けた ID を返す。もともと ID があれば null（コンテキストへの記録は照合に任せる）
+ */
+const ensureLineId = async (t: LineTarget | null): Promise<string | null> => {
+  if (!t || taskIdOf(t.original) !== null) return null;
+  const id = (await idGenerator())();
+  await vault.replaceLine(t.date, t.line, t.original, withTaskId(t.original, id));
+  return id;
+};
+
+const dueValue = (v: unknown): string | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const s = str(v, 'due');
+  if (!DATE_RE.test(s)) throw new HttpError(400, '期限は YYYY-MM-DD で指定してください');
+  return s;
+};
+
+const readBody = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'リクエストが大きすぎます');
+    chunks.push(chunk as Buffer);
+  }
+  try {
+    const b: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (b && typeof b === 'object' && !Array.isArray(b)) return b as Record<string, unknown>;
+  } catch {
+    // 下で 400 にする
+  }
+  throw new HttpError(400, 'JSON が不正です');
+};
+
+/** 書き込み → 状態の再構築を 1 つの直列処理で行う */
+const mutate = (fn: () => Promise<unknown>): Promise<BoardState> =>
+  board.run(async () => {
+    await fn();
+    return await board.rebuild();
+  });
+
+const handleGet = async (url: URL): Promise<Reply> => {
+  if (url.pathname === '/api/state') {
+    const v = Number(url.searchParams.get('v') ?? -1);
+    // v=-1（初回・409 後の再読み込み）はファイルを読み直してから返す
+    const s = v === -1 || !board.current() ? await board.refresh() : board.current()!;
+    return v === s.version ? json({ version: s.version, unchanged: true }) : json(s);
+  }
+  if (url.pathname === '/api/task/history') {
+    const key = str(url.searchParams.get('key'), 'key');
+    const taskId = url.searchParams.get('taskId') || null;
+    const s = board.current() ?? (await board.refresh());
+    if (!s.note) throw new NotFoundError('表示できるデイリーノートがありません');
+    // 一覧の再構築とは別に、選んだタスクの分だけ計算する（直列キューに入れない）
+    return json(await history.get(key, s.note.date, taskId));
+  }
+  if (url.pathname === '/api/note') {
+    const rel = str(url.searchParams.get('path'), 'path');
+    return json({ path: rel, content: await vault.readVaultNote(rel) });
+  }
+  throw new HttpError(404, 'not found');
+};
+
+const handlePost = async (path: string, body: Record<string, unknown>): Promise<Reply> => {
+  switch (path) {
+    case '/api/task/toggle': {
+      const t = lineTarget(body);
+      const next = toggleLine(t.original, body.checked === true);
+      return json(await mutate(() => vault.replaceLine(t.date, t.line, t.original, next)));
+    }
+    case '/api/task/body': {
+      const t = lineTarget(body);
+      const text = str(body.body, 'body');
+      // 入力の検証はキューに入る前に行う（400）
+      editBodyLine(t.original, text);
+      return json(
+        await mutate(async () => {
+          // 行に ID が無ければ、本文の編集と同時に付ける
+          const newId = taskIdOf(t.original) === null ? (await idGenerator())() : undefined;
+          const next = editBodyLine(t.original, text, newId);
+          await vault.replaceLine(t.date, t.line, t.original, next);
+          // ノートの書き込みが成功してから、紐付いていたコンテキストの task（と新しく付けた ID）を更新する
+          const oldKey = normalizeKey(t.original);
+          const newKey = normalizeKey(next);
+          if (oldKey === newKey && !newId) return;
+          const linkedId = contextToFollow(board.current()?.tasks, t.line, t.original, await store.list(), oldKey);
+          if (linkedId) await store.update(linkedId, { task: newKey, ...(newId ? { taskId: newId } : {}) });
+        }),
+      );
+    }
+    case '/api/task/due': {
+      const t = lineTarget(body);
+      const due = dueValue(body.due);
+      setDueLine(t.original, due);
+      return json(
+        await mutate(async () => {
+          // 行に ID が無ければ、期限の変更と同時に付ける
+          const newId = taskIdOf(t.original) === null ? (await idGenerator())() : undefined;
+          await vault.replaceLine(t.date, t.line, t.original, setDueLine(t.original, due, newId));
+          if (!newId) return;
+          const key = normalizeKey(t.original);
+          const linkedId = contextToFollow(board.current()?.tasks, t.line, t.original, await store.list(), key);
+          if (linkedId) await store.update(linkedId, { taskId: newId }, false);
+        }),
+      );
+    }
+    case '/api/task/delete': {
+      const t = lineTarget(body);
+      const children = body.children;
+      if (!Array.isArray(children) || !children.every((c) => typeof c === 'string')) {
+        throw new HttpError(400, 'children が不正です');
+      }
+      return json(
+        await mutate(async () => {
+          // 消す前に、この行に紐付いていたコンテキストを画面の状態から引く
+          const linkedId = contextToFollow(
+            board.current()?.tasks,
+            t.line,
+            t.original,
+            await store.list(),
+            normalizeKey(t.original),
+          );
+          await vault.deleteTask(t.date, t.line, t.original, children);
+          // コンテキストのファイルは消さず、未紐付けに出さないよう deleted にする（同じ本文の行が残っていれば照合で active に戻る）
+          if (linkedId) await store.update(linkedId, { status: 'deleted' }, false);
+        }),
+      );
+    }
+    case '/api/task/add': {
+      const date = str(body.date, 'date');
+      if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
+      const text = str(body.body, 'body');
+      const due = dueValue(body.due);
+      newTaskLine(text, due);
+      return json(
+        await mutate(async () => {
+          const line = newTaskLine(text, due, (await idGenerator())());
+          await vault.insertTask(date, line);
+        }),
+      );
+    }
+    case '/api/task/assign-ids': {
+      // 表示中のノートの、ID の無いタスクにまとめて ID を付ける。blocks は画面で見ていた全ブロック（reorder と同じ照合）
+      const date = str(body.date, 'date');
+      if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
+      if (!Array.isArray(body.blocks)) throw new HttpError(400, 'blocks がありません');
+      const blocks = body.blocks.map((b, i) => blockRef(b, `blocks[${i}]`));
+      return json(
+        await mutate(async () => {
+          const plan = planTaskIds(blocks, () => true, await idGenerator());
+          await vault.applyTaskIds(date, blocks, plan);
+        }),
+      );
+    }
+    case '/api/context': {
+      const text = str(body.body, 'body');
+      const target = optionalTarget(body.task);
+      return json(
+        await mutate(async () => {
+          // 対象の行に ID が無ければ付ける（行が変わっていれば 409 で、コンテキストも書かない）
+          const lineId = recordableLineId(target);
+          const newId = await ensureLineId(target);
+          const id = await contextFor(body, text, newId ?? lineId ?? undefined);
+          const record = !!newId && (await canRecordTaskId(id));
+          const patch = { body: text, ...(record ? { taskId: newId! } : {}) };
+          if (!(await store.update(id, patch))) throw new HttpError(404, 'コンテキストがありません');
+        }),
+      );
+    }
+    case '/api/task/move': {
+      const date = str(body.date, 'date');
+      if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
+      const direction = body.direction;
+      if (direction !== 'up' && direction !== 'down') throw new HttpError(400, 'direction が不正です');
+      const task = blockRef(body.task, 'task');
+      const neighbor = blockRef(body.neighbor, 'neighbor');
+      return json(await mutate(() => vault.moveTask(date, direction, task, neighbor)));
+    }
+    case '/api/task/reorder': {
+      // blocks は画面で見ていた全ブロック（並び順のまま）、order[k] は新しい並びの k 番目に置く元のブロックの添字
+      const date = str(body.date, 'date');
+      if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
+      if (!Array.isArray(body.blocks)) throw new HttpError(400, 'blocks がありません');
+      const blocks = body.blocks.map((b, i) => blockRef(b, `blocks[${i}]`));
+      if (!Array.isArray(body.order)) throw new HttpError(400, 'order がありません');
+      const order = body.order as unknown[];
+      assertPermutation(order, blocks.length);
+      return json(await mutate(() => vault.reorderTasks(date, blocks, order as number[])));
+    }
+    case '/api/context/log': {
+      // 本文の検証はコンテキストを作る前に行う（不正な入力で空のコンテキストを作らない）
+      const entry = newLogEntry(str(body.date, 'date'), str(body.text, 'text'));
+      const target = optionalTarget(body.task);
+      return json(
+        await mutate(async () => {
+          const lineId = recordableLineId(target);
+          const newId = await ensureLineId(target);
+          const id = await contextFor(body, '', newId ?? lineId ?? undefined);
+          if (newId && (await canRecordTaskId(id))) await store.update(id, { taskId: newId }, false);
+          if (!(await store.addLog(id, entry))) throw new HttpError(404, 'コンテキストがありません');
+        }),
+      );
+    }
+    case '/api/context/log/delete': {
+      const id = str(body.id, 'id');
+      if (!ID_RE.test(id)) throw new HttpError(400, 'id が不正です');
+      const logId = str(body.logId, 'logId');
+      if (!LOG_ID_RE.test(logId)) throw new HttpError(400, 'logId が不正です');
+      return json(
+        await mutate(async () => {
+          if (!(await store.removeLog(id, logId))) throw new HttpError(404, '作業ログがありません');
+        }),
+      );
+    }
+    case '/api/context/rebind': {
+      const id = str(body.id, 'id');
+      if (!ID_RE.test(id)) throw new HttpError(400, 'id が不正です');
+      const taskId = str(body.taskId, 'taskId');
+      return json(
+        await mutate(async () => {
+          const target = board.current()?.tasks.find((t) => t.id === taskId);
+          if (!target) throw new ConflictError('紐付け先のタスクが見つかりません。再読み込みしてください');
+          if (target.contextId && target.contextId !== id) {
+            throw new ConflictError('紐付け先のタスクには別のコンテキストがあります');
+          }
+          // 照合は「その ID の先頭行」か「同じキーの先頭行」に付くので、それ以外の行は選べない
+          const tasks = board.current()?.tasks ?? [];
+          if (!isBindable(tasks, target)) {
+            throw new HttpError(400, '同じ本文の行が複数あるため、先頭の行にしか紐付けられません');
+          }
+          // 行の ID はその ID の先頭行のときだけ記録する（重複 ID の 2 行目を記録すると先頭行へ付け替わる）
+          const byId = !!target.taskId && tasks.find((t) => t.taskId === target.taskId) === target;
+          if (!(await store.update(id, { task: target.key, taskId: byId ? target.taskId! : undefined, status: 'active' }))) {
+            throw new HttpError(404, 'コンテキストがありません');
+          }
+        }),
+      );
+    }
+  }
+  throw new HttpError(404, 'not found');
+};
+
+const serveStatic = async (path: string): Promise<Reply> => {
+  const file = STATIC[path];
+  if (!file) throw new HttpError(404, 'not found');
+  return {
+    status: 200,
+    body: await readFile(join(PUBLIC_DIR, file)),
+    type: MIME[extname(file)] ?? 'application/octet-stream',
+  };
+};
+
+const route = async (req: IncomingMessage): Promise<Reply> => {
+  // DNS rebinding 対策として Host も確認する
+  if (!ALLOWED_HOSTS.has(req.headers.host ?? '')) throw new HttpError(403, 'Host が許可されていません');
+  const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+  const isApi = url.pathname.startsWith('/api/');
+  if (req.method === 'GET') return isApi ? await handleGet(url) : await serveStatic(url.pathname);
+  if (req.method !== 'POST' || !isApi) throw new HttpError(405, 'method not allowed');
+  const origin = req.headers.origin;
+  if (!origin || !ALLOWED_ORIGINS.has(origin)) throw new HttpError(403, 'Origin が許可されていません');
+  if (!(req.headers['content-type'] ?? '').startsWith('application/json')) {
+    throw new HttpError(415, 'application/json で送ってください');
+  }
+  return await handlePost(url.pathname, await readBody(req));
+};
+
+const toReply = (e: unknown): Reply => {
+  if (e instanceof HttpError) return json({ error: e.message }, e.status);
+  if (e instanceof ConflictError) return json({ error: e.message, conflict: true }, 409);
+  if (e instanceof InvalidInputError || e instanceof InvalidLogError) return json({ error: e.message }, 400);
+  if (e instanceof LogFormatError) return json({ error: e.message }, 422);
+  if (e instanceof NotFoundError) return json({ error: e.message }, 404);
+  console.error('[task-board]', e);
+  return json({ error: '内部エラー' }, 500);
+};
+
+const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  let reply: Reply;
+  try {
+    reply = await route(req);
+  } catch (e) {
+    reply = toReply(e);
+  }
+  res.writeHead(reply.status, {
+    'content-type': reply.type,
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(reply.body);
+};
+
+const poll = async (): Promise<void> => {
+  try {
+    await board.refresh();
+  } catch (e) {
+    console.error('[task-board] poll', e);
+  }
+  setTimeout(poll, CONFIG.pollMs);
+};
+
+console.log(`[task-board] vault=${vault.root}`);
+console.log(`[task-board] context=${CONFIG.contextDir} backup=${CONFIG.backupDir}`);
+await poll();
+createServer((req, res) => void handler(req, res)).listen(CONFIG.port, '127.0.0.1', () => {
+  console.log(`[task-board] http://127.0.0.1:${CONFIG.port}/`);
+});

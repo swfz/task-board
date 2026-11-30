@@ -1,0 +1,11 @@
+[
+  {"line": "- [ ] 本文だけ", "expected": "- [ ] 本文だけ [id:: k7m2qx]"},
+  {"line": "- [ ] 期限つき [due:: 2026-12-01]", "expected": "- [ ] 期限つき [due:: 2026-12-01] [id:: k7m2qx]"},
+  {"line": "- [ ] blockid つき ^abc-1", "expected": "- [ ] blockid つき [id:: k7m2qx] ^abc-1"},
+  {"line": "- [ ] 両方 [due:: 2026-12-01] ^e41560", "expected": "- [ ] 両方 [due:: 2026-12-01] [id:: k7m2qx] ^e41560"},
+  {"line": "- [ ] 行末に空白  ", "expected": "- [ ] 行末に空白 [id:: k7m2qx]  "},
+  {"line": "- [x] タブ\tを含む #tag [[リンク|別名]]\t", "expected": "- [x] タブ\tを含む #tag [[リンク|別名]] [id:: k7m2qx]\t"},
+  {"line": "- [/] 途中に期限 [due:: 2026-12-01] のある行", "expected": "- [/] 途中に期限 [due:: 2026-12-01] のある行 [id:: k7m2qx]"},
+  {"line": "- [ ] blockid の後ろに空白 ^blk01 ", "expected": "- [ ] blockid の後ろに空白 [id:: k7m2qx] ^blk01 "},
+  {"line": "- [ ] 空の欄があるテンプレート行 [id:: ] ^blk03", "expected": "- [ ] 空の欄があるテンプレート行 [id:: k7m2qx] ^blk03", "emptyField": true}
+]

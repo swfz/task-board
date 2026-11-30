@@ -1,0 +1,1362 @@
+// Task Board のフロント。ビルド不要の ESM（Preact + htm を CDN の固定バージョンで読む）。
+// ちらつき対策:
+//   - ポーリング結果が前回と同じなら state を更新しない（サーバー側の version で判定）
+//   - 変わったときも、内容が同じタスク・コンテキストは前の参照を使い回し、行コンポーネントは再描画しない
+//   - 子に渡すハンドラは 1 度だけ作った actions オブジェクトにまとめる
+import {
+  Component,
+  html,
+  render,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'https://unpkg.com/htm@3.1.1/preact/standalone.module.js';
+import { marked } from 'https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.esm.js';
+import DOMPurify from 'https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.es.mjs';
+
+const POLL_MS = 2000;
+const GROUPS = [
+  { id: 'overdue', label: '期限切れ' },
+  { id: 'week', label: '今週（7日以内）' },
+  { id: 'later', label: 'それ以降' },
+  { id: 'none', label: '期限なし' },
+];
+
+// 一覧の表示（ノート順 / 期限別）。localStorage が使えない環境では既定のノート順で動く
+const VIEW_KEY = 'taskBoard.view';
+const VIEWS = [
+  { id: 'note', label: 'ノート順' },
+  { id: 'due', label: '期限別' },
+];
+const loadView = () => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'due' ? 'due' : 'note';
+  } catch {
+    return 'note';
+  }
+};
+const saveView = (v) => {
+  try {
+    localStorage.setItem(VIEW_KEY, v);
+  } catch {
+    // 覚えられなくても表示は切り替える
+  }
+};
+
+// 一覧の幅（2 カラムのときだけ）。null は既定（一覧 1fr : 詳細 1.1fr）。localStorage が使えなくても既定で動く
+const LIST_W_KEY = 'taskBoard.listWidth';
+const LIST_MIN = 360;
+const DETAIL_MIN = 360;
+/** 一覧と詳細ペインの間の列（仕切りを置く）の幅と、.main の左右の padding */
+const GUTTER = 16;
+const MAIN_PAD = 16;
+const loadListWidth = () => {
+  try {
+    const v = Number(localStorage.getItem(LIST_W_KEY));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+};
+const saveListWidth = (v) => {
+  try {
+    if (v === null) localStorage.removeItem(LIST_W_KEY);
+    else localStorage.setItem(LIST_W_KEY, String(Math.round(v)));
+  } catch {
+    // 覚えられなくても幅は変える
+  }
+};
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const api = {
+  async state(version) {
+    const res = await fetch(`/api/state?v=${version}`, { cache: 'no-store' });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return res.json();
+  },
+  async note(path) {
+    const res = await fetch(`/api/note?path=${encodeURIComponent(path)}`);
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return (await res.json()).content;
+  },
+  async history(key, taskId) {
+    const q = `key=${encodeURIComponent(key)}${taskId ? `&taskId=${encodeURIComponent(taskId)}` : ''}`;
+    const res = await fetch(`/api/task/history?${q}`, { cache: 'no-store' });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return res.json();
+  },
+  async post(path, body) {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, data.error ?? res.statusText);
+    return data;
+  },
+};
+
+// Obsidian の [[target|alias]] を表示用の文字列にする
+const wikiText = (s) => s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) => a ?? t.split('/').pop());
+
+// Tags are shown as chips, so drop them from the one-line body (same pattern as src/todo.ts TAG_RE)
+const stripTags = (s) =>
+  s
+    .replace(/(^|\s)#[^\s#\[\]]+/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+// Stable hue per tag so the same label always has the same color
+const tagHue = (tag) => {
+  let h = 0;
+  for (const ch of tag) h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+};
+
+const TagChips = ({ tags, onPick }) =>
+  tags.length === 0
+    ? null
+    : html`<span class="tags">${tags.map(
+        (t) =>
+          html`<span
+            class="tag-chip"
+            key=${t}
+            style=${`--h: ${tagHue(t)}`}
+            title=${`#${t} で絞り込む`}
+            onClick=${(e) => {
+              e.stopPropagation();
+              onPick?.(t);
+            }}
+            >${t}</span
+          >`,
+      )}</span>`;
+
+const renderMarkdown = (src) => {
+  const text = src.replace(/^---\n[\s\S]*?\n---\n?/, '').replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) =>
+    `\`${a ?? t}\``
+  );
+  return DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: true }));
+};
+
+const sameJson = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/** 内容が同じものは前の参照を使い回す */
+const mergeState = (prev, next) => {
+  if (!prev) return next;
+  const oldTasks = new Map(prev.tasks.map((t) => [t.id, t]));
+  const tasks = next.tasks.map((t) => {
+    const o = oldTasks.get(t.id);
+    return o && sameJson(o, t) ? o : t;
+  });
+  const contexts = {};
+  for (const [id, c] of Object.entries(next.contexts)) {
+    contexts[id] = prev.contexts[id] && sameJson(prev.contexts[id], c) ? prev.contexts[id] : c;
+  }
+  const orphans = sameJson(prev.orphans, next.orphans) ? prev.orphans : next.orphans;
+  const duplicateIds = sameJson(prev.duplicateIds, next.duplicateIds) ? prev.duplicateIds : next.duplicateIds;
+  return { ...next, tasks, contexts, orphans, duplicateIds };
+};
+
+/** props が浅く同じなら再描画しない（preact/compat の memo の代わり） */
+class Pure extends Component {
+  shouldComponentUpdate(next) {
+    const keys = new Set([...Object.keys(this.props), ...Object.keys(next)]);
+    for (const k of keys) if (this.props[k] !== next[k]) return true;
+    return false;
+  }
+}
+
+class TaskRow extends Pure {
+  render({ task, selected, hasContext, actions, movable = false, dragging = false }) {
+    const unresolved = task.links.some((l) => !l.path);
+    const linkClass = task.links.length === 0 ? 'off' : unresolved ? 'unresolved' : 'link';
+    return html`<div
+      class=${`row${selected ? ' selected' : ''}${task.checked ? ' done' : ''}${dragging ? ' dragging' : ''}`}
+      data-task-id=${task.id}
+      onClick=${() => actions.select(task.id)}
+    >
+      <span
+        class=${`grip${movable ? '' : ' off'}`}
+        data-grip
+        aria-hidden="true"
+        title=${movable ? 'ドラッグで並べ替え' : ''}
+        onPointerDown=${(e) => movable && actions.dragStart(e, task)}
+        onClick=${(e) => e.stopPropagation()}
+      >⋮⋮</span>
+      <input
+        type="checkbox"
+        checked=${task.checked}
+        aria-label="完了"
+        onClick=${(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          actions.toggle(task);
+        }}
+      />
+      <span class="body" title=${task.body}>${wikiText(stripTags(task.body))}</span>
+      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} />
+      <span class=${`badge ${hasContext ? 'ctx' : 'off'}`} data-badge="ctx">文脈</span>
+      <span class=${`badge ${linkClass}`} data-badge="link">${unresolved ? '未解決' : 'リンク'}</span>
+      <span class=${`due${task.group === 'overdue' && !task.checked ? ' overdue' : ''}`}>${task.due ?? ''}</span>
+    </div>`;
+  }
+}
+
+class OrphanRow extends Pure {
+  render({ orphan, selected, actions }) {
+    return html`<div
+      class=${`orphan-row${selected ? ' selected' : ''}`}
+      data-orphan-id=${orphan.id}
+      onClick=${() => actions.selectOrphan(orphan.id)}
+    >
+      <span class="badge unresolved">未紐付け</span>
+      <span class="body" title=${orphan.task}>${wikiText(orphan.task)}</span>
+    </div>`;
+  }
+}
+
+const Group = ({ title, cls, tasks, state, selectedId, actions }) =>
+  html`<section data-group=${cls}>
+    <div class=${`group-title ${cls}`}><span>${title}</span><span>${tasks.length}</span></div>
+    ${tasks.length === 0
+      ? html`<div class="empty">なし</div>`
+      : tasks.map((t) =>
+        html`<${TaskRow}
+          key=${t.id}
+          task=${t}
+          selected=${t.id === selectedId}
+          hasContext=${!!(t.contextId && state.contexts[t.contextId])}
+          actions=${actions}
+        />`
+      )}
+  </section>`;
+
+const AddForm = ({ actions, disabled }) => {
+  const [text, setText] = useState('');
+  const [due, setDue] = useState('');
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    if (await actions.add(text, due || null)) {
+      setText('');
+      setDue('');
+    }
+  };
+  return html`<form class="add-form" onSubmit=${submit}>
+    <input
+      type="text"
+      placeholder="新しい Todo"
+      aria-label="新しい Todo"
+      value=${text}
+      onInput=${(e) => setText(e.currentTarget.value)}
+    />
+    <input type="date" aria-label="新しい Todo の期限" value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
+    <button class="primary" type="submit" disabled=${disabled || !text.trim()}>追加</button>
+  </form>`;
+};
+
+const LinkNote = ({ link }) => {
+  const [content, setContent] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    if (!link.path) return;
+    let alive = true;
+    api.note(link.path).then(
+      (c) => alive && (setContent(c), setError(null)),
+      (e) => alive && setError(e.message),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [link.path, link.mtime]);
+  const rendered = useMemo(() => (content === null ? '' : renderMarkdown(content)), [content]);
+  // 本文が届く前も同じ枠を出す（高さは CSS で固定）
+  if (!link.path) {
+    return html`<div class="link-note unresolved" data-link="unresolved">
+      <div class="link-head"><span>[[${link.target}]]</span><span>未解決</span></div>
+    </div>`;
+  }
+  return html`<div class="link-note" data-link="resolved">
+    <div class="link-head">
+      <span>${link.path}</span>
+      <a href=${`obsidian://open?vault=${encodeURIComponent(window.__vaultName ?? '')}&file=${
+        encodeURIComponent(link.path.replace(/\.md$/, ''))
+      }`}>Obsidian で開く</a>
+    </div>
+    ${error
+      ? html`<div class="markdown" data-note-error>${error}</div>`
+      : content === null
+      ? html`<div class="markdown meta" data-note-loading>読み込み中…</div>`
+      : html`<div class="markdown" data-note-body dangerouslySetInnerHTML=${{ __html: rendered }}></div>`}
+  </div>`;
+};
+
+const ContextEditor = ({ task, context, actions }) => {
+  const serverBody = context?.body ?? '';
+  const [draft, setDraft] = useState(serverBody);
+  const [tab, setTab] = useState('edit');
+  const [saveState, setSaveState] = useState('idle');
+  const dirty = draft !== serverBody;
+  const base = useRef(serverBody);
+  // サーバー側の本文が変わったとき、編集していなければ取り込む
+  useEffect(() => {
+    if (base.current === serverBody) return;
+    setDraft((d) => (d === base.current ? serverBody : d));
+    base.current = serverBody;
+  }, [serverBody]);
+  const save = async () => {
+    setSaveState('saving');
+    const ok = await actions.saveContext(task, context, draft);
+    setSaveState(ok ? 'saved' : 'error');
+  };
+  const label = saveState === 'saving'
+    ? '保存中…'
+    : dirty
+    ? '未保存の変更'
+    : saveState === 'saved'
+    ? '保存しました'
+    : saveState === 'error'
+    ? '保存に失敗'
+    : '';
+  const cls = saveState === 'saving' ? 'saving' : dirty ? 'dirty' : saveState;
+  const preview = useMemo(() => (tab === 'preview' ? renderMarkdown(draft || '_（空）_') : ''), [tab, draft]);
+  return html`<div>
+    <div class="ctx-tabs">
+      <button type="button" class=${tab === 'edit' ? 'active' : ''} onClick=${() => setTab('edit')}>編集</button>
+      <button type="button" class=${tab === 'preview' ? 'active' : ''} onClick=${() => setTab('preview')}>
+        プレビュー
+      </button>
+    </div>
+    <div class="ctx-area">
+      ${tab === 'edit'
+        ? html`<textarea
+          aria-label="コンテキスト"
+          placeholder="背景・経緯・関係者・判断材料など（Markdown）。Vault の外に保存されます"
+          value=${draft}
+          onInput=${(e) => setDraft(e.currentTarget.value)}
+        ></textarea>`
+        : html`<div class="markdown" data-preview dangerouslySetInnerHTML=${{ __html: preview }}></div>`}
+    </div>
+    <div class="save-row">
+      <button class="primary" type="button" onClick=${save} disabled=${saveState === 'saving' || !dirty}>保存</button>
+      <span class=${`save-state ${cls}`} data-save-state>${label}</span>
+      <span class="meta">${context ? `更新 ${context.updated.slice(0, 16).replace('T', ' ')}` : '未作成'}</span>
+    </div>
+  </div>`;
+};
+
+// ---- 作業の時系列 ----
+
+const STATUS_LABEL = { ' ': '未着手', '/': '進行中', x: '完了', X: '完了', '-': '取り消し' };
+const statusLabel = (c) => STATUS_LABEL[c] ?? `[${c}]`;
+
+const daysBetween = (from, to) => {
+  const t = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+  return Math.round((t(to) - t(from)) / 86400000);
+};
+
+const eventText = (e) => {
+  switch (e.type) {
+    case 'added':
+      return `Todo に追加（${statusLabel(e.status)}${e.due ? `、期限 ${e.due}` : ''}）`;
+    case 'due_changed':
+      return e.from === null ? `期限を設定: ${e.to}` : e.to === null ? `期限を削除（${e.from}）` : `期限を変更: ${e.from} → ${e.to}`;
+    case 'status_changed':
+      return `状態: ${statusLabel(e.from)} → ${statusLabel(e.to)}`;
+    case 'children_changed':
+      return [
+        ...e.added.map((c) => `＋ ${wikiText(c)}`),
+        ...e.removed.map((c) => `－ ${wikiText(c)}`),
+      ].join('\n');
+    default:
+      return e.type;
+  }
+};
+
+const EVENT_TITLE = {
+  added: '追加',
+  due_changed: '期限',
+  status_changed: '状態',
+  children_changed: 'サブ項目',
+};
+
+/**
+ * 選んだタスクの履歴を取る。取り直すのは本文・行の内容・表示中のノートが変わったときだけ（ポーリングの tick では取らない）。
+ * 結果が前と同じ JSON なら state は前の参照のまま。取り直している間は前の結果を出したままにする
+ */
+const useHistory = (key, taskId, raw, childrenSig, noteDate) => {
+  const [history, setHistory] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    api.history(key, taskId).then(
+      (h) => {
+        if (!alive) return;
+        setHistory((prev) => (prev && sameJson(prev, h) ? prev : h));
+        setError(null);
+      },
+      (e) => alive && setError(e.message),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [key, taskId, raw, childrenSig, noteDate]);
+  return { history, error };
+};
+
+const AddedDate = ({ history, error, today }) => {
+  let text;
+  if (error) text = `追加日 不明（${error}）`;
+  else if (!history) text = '追加日 …';
+  else if (!history.addedDate) text = '追加日 不明（ノートに見当たりません）';
+  else {
+    const n = daysBetween(history.addedDate, today);
+    text = `追加日 ${history.truncated ? '〜' : ''}${history.addedDate}（${n === 0 ? '今日' : `${n} 日前`}）`;
+  }
+  return html`<div class="added-date" data-added-date title=${
+    history?.truncated ? `${history.scanned} 件のノートで打ち切ったので、これより前から有る可能性があります` : ''
+  }>
+    <strong>${text}</strong>
+    ${history?.truncated ? html`<span class="meta">打ち切り</span>` : null}
+  </div>`;
+};
+
+const LogForm = ({ today, onAdd }) => {
+  const [date, setDate] = useState(today);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!text.trim() || !date || sending) return;
+    setSending(true);
+    const ok = await onAdd(date, text);
+    setSending(false);
+    if (ok) setText('');
+  };
+  return html`<form class="log-form" data-log-form onSubmit=${submit}>
+    <input type="date" aria-label="作業ログの日付" value=${date} onInput=${(e) => setDate(e.currentTarget.value)} />
+    <input
+      type="text"
+      aria-label="作業ログ"
+      placeholder="やったこと（1 行）"
+      value=${text}
+      onInput=${(e) => setText(e.currentTarget.value)}
+    />
+    <button type="submit" disabled=${sending || !text.trim() || !date}>記録</button>
+  </form>`;
+};
+
+/** 自動イベントと作業ログを 1 本にまとめる（新しい順）。同じ日の中では作業ログを先に出す */
+const mergeTimeline = (history, log) => {
+  const auto = (history?.events ?? []).map((e, i) => ({ kind: 'auto', date: e.date, order: i, event: e }));
+  const manual = (log ?? []).map((l, i) => ({ kind: 'log', date: l.date, order: i, entry: l }));
+  return [...auto, ...manual].sort(
+    (a, b) =>
+      b.date.localeCompare(a.date) ||
+      (a.kind === b.kind ? b.order - a.order : a.kind === 'log' ? -1 : 1),
+  );
+};
+
+const Timeline = ({ history, error, log, onRemove }) => {
+  const items = useMemo(() => mergeTimeline(history, log), [history, log]);
+  // 履歴が届く前・エラー・0 件も同じ枠（高さ固定のスクロール領域）の中に出す
+  let body;
+  if (items.length === 0) {
+    body = html`<div class="meta tl-empty">${error ? `履歴を取得できません: ${error}` : history ? 'まだありません' : '読み込み中…'}</div>`;
+  } else {
+    body = html`<ol class="tl-list">
+      ${items.map((it) =>
+        it.kind === 'log'
+          ? html`<li key=${`l:${it.entry.id}`} class="tl-item log" data-tl="log">
+              <span class="tl-date">${it.date}</span>
+              <span class="tl-kind">記録</span>
+              <span class="tl-text">${it.entry.text}</span>
+              <button type="button" class="tl-del" aria-label="作業ログを削除" title="削除" onClick=${() => onRemove(it.entry)}>
+                ×
+              </button>
+            </li>`
+          : html`<li key=${`a:${it.order}`} class=${`tl-item auto ${it.event.type}`} data-tl="auto" data-type=${it.event.type}>
+              <span class="tl-date">${it.date}</span>
+              <span class="tl-kind">${EVENT_TITLE[it.event.type] ?? '自動'}</span>
+              <span class="tl-text">${eventText(it.event)}</span>
+            </li>`
+      )}
+    </ol>`;
+  }
+  return html`<div class="timeline" data-timeline>
+    ${body}
+    ${error && items.length ? html`<div class="meta tl-error">履歴を更新できません: ${error}</div>` : null}
+  </div>`;
+};
+
+const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, movable, actions }) => {
+  const [editing, setEditing] = useState(false);
+  const [body, setBody] = useState(task.body);
+  const [due, setDue] = useState(task.due ?? '');
+  // サーバー側の値が変わったときだけ入力欄へ取り込む（マウント直後の effect で入力中の値を戻さない）
+  const prev = useRef({ body: task.body, due: task.due });
+  useEffect(() => {
+    if (prev.current.body !== task.body && !editing) setBody(task.body);
+    if (prev.current.due !== task.due) setDue(task.due ?? '');
+    prev.current = { body: task.body, due: task.due };
+  }, [task.body, task.due]);
+  const saveBody = async () => {
+    if (await actions.editBody(task, body)) setEditing(false);
+  };
+  const { history, error: historyError } = useHistory(task.key, historyId, task.raw, task.children.join('\n'), note.date);
+  const addLog = useCallback((date, text) => actions.addLog(task, context, date, text), [task, context]);
+  const removeLog = useCallback((entry) => actions.removeLog(context, entry), [context]);
+  return html`<div data-detail="task">
+    <h2>タスク</h2>
+    <div class="title-row">
+      <input
+        type="checkbox"
+        checked=${task.checked}
+        aria-label="完了（詳細）"
+        onClick=${(e) => {
+          e.preventDefault();
+          actions.toggle(task);
+        }}
+      />
+      ${editing
+        ? html`<input
+            type="text"
+            aria-label="本文"
+            value=${body}
+            onInput=${(e) => setBody(e.currentTarget.value)}
+            onKeyDown=${(e) => e.key === 'Enter' && !e.isComposing && saveBody()}
+          />
+          <button class="primary" type="button" onClick=${saveBody}>保存</button>
+          <button type="button" onClick=${() => (setEditing(false), setBody(task.body))}>取消</button>`
+        : html`<span class="title-text" data-title>${task.body}</span>
+          <button type="button" onClick=${() => setEditing(true)}>編集</button>
+          <button class="danger" type="button" onClick=${() => actions.remove(task)}>削除</button>`}
+    </div>
+    <${AddedDate} history=${history} error=${historyError} today=${today} />
+    <div class="meta">
+      ${note.date} の ${task.line + 1} 行目${task.taskId ? ` / ID ${task.taskId}` : ''}${
+        task.blockId ? ` / ^${task.blockId}` : ''
+      }${task.duplicateId ? '（同じ ID の行が複数あります）' : ''}
+      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} />
+    </div>
+    <div class="move-row" data-move-row>
+      <button type="button" disabled=${!movable || !canUp} onClick=${() => actions.move(task, 'up')}>上へ</button>
+      <button type="button" disabled=${!movable || !canDown} onClick=${() => actions.move(task, 'down')}>下へ</button>
+      <span class="meta">${movable ? '行の ⋮⋮ をドラッグ、Alt+↑ / Alt+↓ でも動かせます' : '並べ替えはノート順の表示で、検索が空のときだけ使えます'}</span>
+    </div>
+
+    <h2>期限</h2>
+    <div class="due-row">
+      <input type="date" aria-label="期限" value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
+      <button type="button" disabled=${!due || due === task.due} onClick=${() => actions.setDue(task, due)}>
+        設定
+      </button>
+      <button type="button" disabled=${!task.due} onClick=${() => actions.setDue(task, null)}>削除</button>
+    </div>
+
+    <h2>サブ項目</h2>
+    ${task.children.length
+      ? html`<ul class="children">${task.children.map((c, i) => html`<li key=${i}>${c.trim().replace(/^- /, '')}</li>`)}</ul>`
+      : html`<div class="meta">なし</div>`}
+
+    <h2>作業の時系列</h2>
+    <${LogForm} today=${today} onAdd=${addLog} />
+    <${Timeline} history=${history} error=${historyError} log=${context?.log} onRemove=${removeLog} />
+
+    <h2>リンク先ノート</h2>
+    ${task.links.length
+      ? task.links.map((l) => html`<${LinkNote} key=${l.target} link=${l} />`)
+      : html`<div class="meta">なし</div>`}
+
+    <h2>コンテキスト（ローカル）</h2>
+    <${ContextEditor} task=${task} context=${context} actions=${actions} />
+  </div>`;
+};
+
+const OrphanDetail = ({ orphan, context, tasks, actions }) => {
+  const [manual, setManual] = useState('');
+  // 照合は同じキーの先頭行に付くので、先頭以外の重複行は候補に出さない
+  const free = tasks.filter((t) => !t.contextId && t.id.endsWith('\u00000'));
+  return html`<div data-detail="orphan">
+    <h2>未紐付けのコンテキスト</h2>
+    <div class="title-text" style="font-weight:600">${orphan.task}</div>
+    <div class="meta">最終更新 ${orphan.updated.slice(0, 16).replace('T', ' ')}</div>
+    <h2>本文</h2>
+    <div class="markdown link-note" dangerouslySetInnerHTML=${{ __html: renderMarkdown(context?.body || '_（空）_') }}></div>
+    <h2>候補（類似度の高い順）</h2>
+    <ul class="candidates">
+      ${orphan.candidates.map((c) =>
+        html`<li key=${c.taskId}>
+          <span class="score">${c.score.toFixed(2)}</span>
+          <span class="body">${c.body}</span>
+          <button type="button" onClick=${() => actions.rebind(orphan.id, c.taskId)}>紐付ける</button>
+        </li>`
+      )}
+    </ul>
+    <h2>ほかのタスクを選ぶ</h2>
+    <div class="due-row">
+      <select aria-label="紐付け先" value=${manual} onChange=${(e) => setManual(e.currentTarget.value)}>
+        <option value="">選択してください</option>
+        ${free.map((t) => html`<option key=${t.id} value=${t.id}>${t.body}</option>`)}
+      </select>
+      <button type="button" disabled=${!manual} onClick=${() => actions.rebind(orphan.id, manual)}>紐付ける</button>
+    </div>
+  </div>`;
+};
+
+const Notice = ({ notice, onReload, onClose }) => {
+  const cls = notice ? `notice show ${notice.kind}` : 'notice';
+  return html`<div class=${cls} role="status" data-notice=${notice?.kind ?? ''}>
+    <span class="msg">${notice?.text ?? ''}</span>
+    ${notice?.kind === 'conflict' ? html`<button type="button" onClick=${onReload}>再読み込み</button>` : null}
+    ${notice ? html`<button type="button" onClick=${onClose}>閉じる</button>` : null}
+  </div>`;
+};
+
+// 同期時刻の表示だけを持つ小さなコンポーネント。ポーリングのたびに App を再描画しないため、App の state に入れない
+const syncListeners = new Set();
+const publishSync = (text) => syncListeners.forEach((fn) => fn(text));
+const SyncStatus = () => {
+  const [text, setText] = useState('');
+  useEffect(() => {
+    syncListeners.add(setText);
+    return () => syncListeners.delete(setText);
+  }, []);
+  return html`<span class="sync" data-sync>${text}</span>`;
+};
+
+// ---- ドラッグで並べ替え ----
+// Pointer Events で動かす（HTML5 の draggable はタッチで動かないため使わない）。ハンドルを掴んだときだけ始まる。
+// ちらつき対策: ドラッグ中に変わるのは掴んだ行の半透明と、absolute で重ねた挿入線の位置だけ。ほかの行は動かさない。
+// 挿入線の位置は DOM を直接書き換え、ポインタの移動ごとに App を再描画しない
+const DRAG_THRESHOLD = 4;
+const SCROLL_EDGE = 48;
+const SCROLL_MAX = 20;
+
+/** from 番目を before 番目の前（null なら末尾）へ動かしたときの並び。order[k] は新しい k 番目に置く元の添字 */
+const moveOrder = (n, from, before) => {
+  const rest = [...Array(n).keys()].filter((i) => i !== from);
+  const at = before === null ? rest.length : rest.indexOf(before);
+  rest.splice(at, 0, from);
+  return rest;
+};
+
+/**
+ * ハンドルの pointerdown から始まるドラッグの制御。
+ * - 落とす先は「この行（data-task-id）の前」か末尾（null）。添字ではなく id で持ち、落とした時点の一覧で引き直す
+ * - 一覧（list）の外で離す・Esc・pointercancel は取り消し
+ * - ヘッダの下端と画面の下端に近づいたら window をスクロールし、最後の座標から落とす先を計算し直す
+ */
+const createRowDrag = ({ section, line, list, header, canStart, setDragging, onDrop }) => {
+  let d = null;
+  const rows = () => [...(section()?.querySelectorAll(':scope > .row[data-task-id]') ?? [])];
+
+  const locate = () => {
+    const rs = rows();
+    if (rs.length === 0) return null;
+    const base = section().getBoundingClientRect().top;
+    for (let i = 0; i < rs.length; i++) {
+      const r = rs[i].getBoundingClientRect();
+      if (d.y < r.top + r.height / 2) {
+        // 自分の前・自分の直後の前に落としても並びは変わらない
+        const noop = rs[i].dataset.taskId === d.id || rs[i - 1]?.dataset.taskId === d.id;
+        return { beforeId: rs[i].dataset.taskId, top: r.top - base, noop };
+      }
+    }
+    const last = rs[rs.length - 1];
+    const r = last.getBoundingClientRect();
+    return { beforeId: null, top: r.bottom - base, noop: last.dataset.taskId === d.id };
+  };
+
+  const insideList = () => {
+    const r = list()?.getBoundingClientRect();
+    return !!r && d.x >= r.left && d.x <= r.right && d.y >= r.top && d.y <= r.bottom;
+  };
+
+  const paint = () => {
+    const el = line();
+    const t = locate();
+    d.target = t;
+    if (!el) return;
+    // 一覧の外で離すと取り消しなので、外にいる間は挿入線を出さない
+    if (!t || t.noop || !insideList()) {
+      el.classList.remove('show');
+      return;
+    }
+    el.style.transform = `translateY(${t.top - 1}px)`;
+    el.classList.add('show');
+  };
+
+  const autoScroll = () => {
+    if (!d?.active) return;
+    const top = header()?.getBoundingClientRect().bottom ?? 0;
+    const bottom = window.innerHeight;
+    let dy = 0;
+    if (d.y < top + SCROLL_EDGE) dy = -Math.ceil(((top + SCROLL_EDGE - d.y) / SCROLL_EDGE) * SCROLL_MAX);
+    else if (d.y > bottom - SCROLL_EDGE) dy = Math.ceil(((d.y - (bottom - SCROLL_EDGE)) / SCROLL_EDGE) * SCROLL_MAX);
+    if (dy) {
+      const before = window.scrollY;
+      window.scrollBy(0, Math.max(-SCROLL_MAX, Math.min(SCROLL_MAX, dy)));
+      if (window.scrollY !== before) paint();
+    }
+    d.raf = requestAnimationFrame(autoScroll);
+  };
+
+  const finish = (drop) => {
+    if (!d) return;
+    const cur = d;
+    d = null;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('keydown', onKey, true);
+    cancelAnimationFrame(cur.raf);
+    try {
+      cur.handle.releasePointerCapture?.(cur.pointerId);
+    } catch {
+      // 既に外れている
+    }
+    line()?.classList.remove('show');
+    document.body.classList.remove('row-dragging');
+    if (cur.active) setDragging(null);
+    if (drop && cur.active && cur.target && !cur.target.noop) onDrop(cur.id, cur.target.beforeId);
+  };
+
+  const onMove = (e) => {
+    if (!d || e.pointerId !== d.pointerId) return;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    if (!d.active) {
+      if (Math.hypot(d.x - d.x0, d.y - d.y0) < DRAG_THRESHOLD) return;
+      d.active = true;
+      document.body.classList.add('row-dragging');
+      setDragging(d.id);
+      d.raf = requestAnimationFrame(autoScroll);
+    }
+    e.preventDefault();
+    paint();
+  };
+
+  const onUp = (e) => {
+    if (!d || e.pointerId !== d.pointerId) return;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    const inside = insideList();
+    if (d.active && inside) paint();
+    finish(inside);
+  };
+  const onCancel = (e) => {
+    if (d && e.pointerId === d.pointerId) finish(false);
+  };
+  const onKey = (e) => {
+    if (e.key !== 'Escape' || !d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    finish(false);
+  };
+
+  return (e, task) => {
+    if (d || !canStart() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    // 文字の選択と、タッチでの互換マウスイベントを止める
+    e.preventDefault();
+    const handle = e.currentTarget;
+    try {
+      handle.setPointerCapture(e.pointerId);
+    } catch {
+      // capture できなくても window で拾える
+    }
+    d = { id: task.id, pointerId: e.pointerId, handle, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, active: false, target: null, raf: 0 };
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKey, true);
+  };
+};
+
+/**
+ * 一覧の上の ID の行。「ID を振る（N 件）」ボタンと、同じ ID が複数行にあるときの警告。
+ * 高さは常に固定で、警告は visibility だけで出し入れする（周りの要素を動かさない）
+ */
+const IdBar = ({ missing, duplicateIds, disabled, onAssign }) => {
+  const dup = duplicateIds ?? [];
+  const warn = dup.length
+    ? `同じ ID の行が複数あります（先頭の行だけを紐付けます）: ${dup.join(', ')}`
+    : '';
+  return html`<div class="id-bar" data-id-bar>
+    <button
+      type="button"
+      data-assign-ids
+      disabled=${disabled || !missing}
+      title="表示中のノートで ID の無いタスクに ID を付けます"
+      onClick=${onAssign}
+    >ID を振る（${missing ?? 0} 件）</button>
+    <span class=${`id-warn${dup.length ? ' show' : ''}`} data-dup-warning title=${warn} role="status">${warn}</span>
+  </div>`;
+};
+
+/**
+ * 一覧の幅。mainW は .main の clientWidth（padding 込み）。ウィンドウを狭めて最大を超えたら、表示では最大に収める
+ * （保存した値はそのまま。広げ直せば戻る）
+ */
+const listBounds = (mainW) => {
+  const inner = Math.max(0, mainW - MAIN_PAD * 2 - GUTTER);
+  return { min: LIST_MIN, max: Math.max(LIST_MIN, inner - DETAIL_MIN), def: Math.max(LIST_MIN, inner / 2.1) };
+};
+const clampListWidth = (w, b) => Math.round(Math.min(Math.max(w, b.min), b.max));
+
+const useListWidth = (mainRef) => {
+  const [stored, setStored] = useState(loadListWidth);
+  const [mainW, setMainW] = useState(0);
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    setMainW(el.clientWidth);
+    const ro = new ResizeObserver(() => setMainW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const bounds = listBounds(mainW);
+  const width = stored === null || !mainW ? null : clampListWidth(stored, bounds);
+  return { stored, setStored, width, bounds };
+};
+
+/**
+ * 一覧と詳細ペインの間の仕切り（2 カラムのときだけ見える。1 カラムでは CSS で消す）。
+ * Pointer Events でドラッグ、ダブルクリックで既定の幅、フォーカスして ←→（Shift で大きく）、Home / End で最小・最大
+ */
+const ColResizer = ({ width, bounds, listRef, onChange, onCommit }) => {
+  const value = Math.round(width ?? bounds.def);
+  const onPointerDown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    el.focus({ preventScroll: true });
+    const startX = e.clientX;
+    const startW = listRef.current?.getBoundingClientRect().width ?? value;
+    const before = width;
+    let last = null;
+    document.body.classList.add('col-resizing');
+    const move = (ev) => {
+      last = clampListWidth(startW + ev.clientX - startX, bounds);
+      onChange(last);
+    };
+    const end = (ev) => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', end);
+      el.removeEventListener('pointercancel', end);
+      document.body.classList.remove('col-resizing');
+      if (ev.type === 'pointercancel') onChange(before);
+      else if (last !== null) onCommit(last);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  };
+  const onKeyDown = (e) => {
+    const step = e.shiftKey ? 64 : 16;
+    let next = null;
+    if (e.key === 'ArrowLeft') next = value - step;
+    else if (e.key === 'ArrowRight') next = value + step;
+    else if (e.key === 'Home') next = bounds.min;
+    else if (e.key === 'End') next = bounds.max;
+    if (next === null) return;
+    e.preventDefault();
+    onCommit(clampListWidth(next, bounds));
+  };
+  return html`<div
+    class="col-resizer"
+    role="separator"
+    aria-orientation="vertical"
+    aria-label="一覧の幅（←→ で変更、ダブルクリックで既定の幅）"
+    aria-valuenow=${value}
+    aria-valuemin=${bounds.min}
+    aria-valuemax=${Math.round(bounds.max)}
+    tabindex="0"
+    title="ドラッグで一覧の幅を変更（ダブルクリックで既定の幅）"
+    data-col-resizer
+    onPointerDown=${onPointerDown}
+    onDblClick=${() => onCommit(null)}
+    onKeyDown=${onKeyDown}
+  ></div>`;
+};
+
+const App = () => {
+  globalThis.__taskBoardRenders = (globalThis.__taskBoardRenders ?? 0) + 1;
+  const [state, setState] = useState(null);
+  // { kind: 'task' | 'orphan', id, line, slot }。slot はユーザーが行を選び直したときだけ変わる（詳細ペインの key）
+  const [selected, setSelected] = useState(null);
+  const slotRef = useRef(0);
+  const [query, setQuery] = useState('');
+  const [view, setViewState] = useState(loadView);
+  const setView = useCallback((v) => {
+    setViewState(v);
+    saveView(v);
+  }, []);
+  const [notice, setNotice] = useState(null);
+  const [busy, setBusy] = useState(false);
+  // ドラッグ中のタスクの id（半透明にするだけ。挿入線は DOM を直接動かす）
+  const [draggingId, setDraggingId] = useState(null);
+  const noteListRef = useRef(null);
+  const mainRef = useRef(null);
+  const listW = useListWidth(mainRef);
+  const commitListWidth = useCallback((w) => {
+    listW.setStored(w);
+    saveListWidth(w);
+  }, []);
+  const dropLineRef = useRef(null);
+  const listRef = useRef(null);
+  const headerRef = useRef(null);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  const stateRef = useRef(null);
+  const noticeTimer = useRef(0);
+  stateRef.current = state;
+
+  const apply = useCallback((next) => {
+    if (next.unchanged) return;
+    window.__vaultName = next.vaultName;
+    setState((prev) => mergeState(prev, next));
+  }, []);
+
+  const show = useCallback((kind, text, ms = 0) => {
+    clearTimeout(noticeTimer.current);
+    setNotice({ kind, text });
+    if (ms) noticeTimer.current = setTimeout(() => setNotice(null), ms);
+  }, []);
+
+  const reload = useCallback(async () => {
+    apply(await api.state(-1));
+    setNotice(null);
+  }, []);
+
+  // ポーリング: version が同じなら何もしない。タブが非表示の間は止める
+  useEffect(() => {
+    let timer = 0;
+    let stopped = false;
+    const tick = async () => {
+      if (!document.hidden) {
+        try {
+          apply(await api.state(stateRef.current?.version ?? -1));
+          publishSync(`同期 ${new Date().toTimeString().slice(0, 8)}`);
+        } catch {
+          publishSync('同期できません');
+        }
+      }
+      if (!stopped) timer = setTimeout(tick, POLL_MS);
+    };
+    tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  // 子に渡すハンドラは 1 度だけ作る
+  const actions = useMemo(() => {
+    // onApplied は新しい state を入れるのと同じタイミングで呼ぶ（選択の付け替えで詳細が一瞬消えないように）
+    const run = async (fn, okText, onApplied) => {
+      setBusy(true);
+      show('info', '書き込み中…');
+      try {
+        const next = await fn();
+        apply(next);
+        onApplied?.(next);
+        if (okText) show('ok', okText, 2500);
+        else setNotice(null);
+        return next;
+      } catch (e) {
+        if (e.status === 409) show('conflict', `${e.message}`);
+        else show('error', e.message);
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    };
+    const target = (task) => ({ date: stateRef.current.note.date, line: task.line, original: task.raw });
+    const blockOf = (t) => ({ line: t.line, original: t.raw, children: t.children });
+    let moving = false;
+    const reorder = async (id, beforeId) => {
+      const s = stateRef.current;
+      if (!s?.note) return false;
+      if (moving) {
+        show('error', 'ほかの並べ替えを書き込み中のため、取り消しました', 4000);
+        return false;
+      }
+      const from = s.tasks.findIndex((t) => t.id === id);
+      const before = beforeId === null ? null : s.tasks.findIndex((t) => t.id === beforeId);
+      if (from < 0 || before === -1) {
+        show('error', '一覧が更新されたため、並べ替えを取り消しました', 4000);
+        return false;
+      }
+      const order = moveOrder(s.tasks.length, from, before);
+      if (order.every((v, i) => v === i)) return false;
+      const task = s.tasks[from];
+      const at = order.indexOf(from);
+      moving = true;
+      try {
+        const next = await run(
+          () => api.post('/api/task/reorder', { date: s.note.date, blocks: s.tasks.map(blockOf), order }),
+          null,
+          (n) => {
+            // 同じ本文の行どうしでは並びで id が変わるので、新しい並びでの位置から引き、本文とサブ項目で確かめる
+            const cand = n.tasks?.[at];
+            const moved =
+              cand && cand.raw === task.raw && cand.children.join('\n') === task.children.join('\n') ? cand : null;
+            if (!moved) return;
+            // 落としたタスクを選ぶ。すでに選んでいたなら詳細ペインは作り直さない（slot を保つ）
+            setSelected((sel) =>
+              sel?.kind === 'task' && sel.id === task.id
+                ? { ...sel, id: moved.id, line: moved.line }
+                : // 1 カラムでも詳細ペインへスクロールしない（続けて並べ替えられるよう、一覧に留まる）
+                  { kind: 'task', id: moved.id, line: moved.line, slot: ++slotRef.current, noScroll: true }
+            );
+          },
+        );
+        return !!next;
+      } finally {
+        moving = false;
+      }
+    };
+    const dragStart = createRowDrag({
+      section: () => noteListRef.current,
+      line: () => dropLineRef.current,
+      list: () => listRef.current,
+      header: () => headerRef.current,
+      canStart: () => keyRef.current.movable && !busyRef.current && !moving,
+      setDragging: setDraggingId,
+      onDrop: (id, beforeId) => void reorder(id, beforeId),
+    });
+    return {
+      reorder,
+      dragStart,
+      filterTag: (tag) => setQuery(`#${tag}`),
+      select: (id) => {
+        const t = stateRef.current?.tasks.find((x) => x.id === id);
+        setSelected({ kind: 'task', id, line: t?.line ?? -1, slot: ++slotRef.current });
+      },
+      selectOrphan: (id) => setSelected({ kind: 'orphan', id, line: -1, slot: ++slotRef.current }),
+      toggle: (task) =>
+        run(() => api.post('/api/task/toggle', { ...target(task), checked: !task.checked }), task.checked ? '未完了に戻しました' : '完了にしました'),
+      remove: async (task) => {
+        const extra = task.children.length ? `\n（サブ項目 ${task.children.length} 行も一緒に消えます）` : '';
+        if (!window.confirm(`このタスクをノートから削除しますか？${extra}\n\n${task.body}`)) return false;
+        const next = await run(
+          () => api.post('/api/task/delete', { ...target(task), children: task.children }),
+          '削除しました',
+          // 同じ行番号の別タスクへ選択が移らないよう、選択を外す
+          () => setSelected(null),
+        );
+        return !!next;
+      },
+      setDue: (task, due) => run(() => api.post('/api/task/due', { ...target(task), due }), due ? '期限を設定しました' : '期限を削除しました'),
+      editBody: async (task, body) => {
+        const next = await run(
+          () => api.post('/api/task/body', { ...target(task), body }),
+          '本文を更新しました',
+          (n) => {
+            // 本文が変わると id（キー）も変わるので、同じ行の新しい id へ選択を付け替える（slot は保つ）
+            const moved = n.tasks?.find((t) => t.line === task.line);
+            if (moved) setSelected((s) => (s ? { ...s, id: moved.id, line: moved.line } : s));
+          },
+        );
+        return !!next;
+      },
+      add: async (body, due) => {
+        const next = await run(() => api.post('/api/task/add', { date: stateRef.current.note.date, body, due }), '追加しました');
+        return !!next;
+      },
+      // 対象の行に ID が無ければ、サーバーが保存と同時に付ける（task は行の特定用）
+      saveContext: async (task, context, body) => {
+        const next = await run(
+          () =>
+            api.post(
+              '/api/context',
+              context ? { id: context.id, body, task: target(task) } : { key: task.key, body, task: target(task) },
+            ),
+          null,
+        );
+        return !!next;
+      },
+      assignIds: async () => {
+        const s = stateRef.current;
+        if (!s?.note) return false;
+        const next = await run(
+          () => api.post('/api/task/assign-ids', { date: s.note.date, blocks: s.tasks.map(blockOf) }),
+          'ID を振りました',
+        );
+        return !!next;
+      },
+      // 隣のタスクのブロックと入れ替える。行番号が変わるので、応答の状態から同じタスクを探して選択を付け替える
+      move: async (task, direction) => {
+        const s = stateRef.current;
+        if (moving || !s?.note) return false;
+        const idx = s.tasks.findIndex((t) => t.id === task.id);
+        const neighbor = s.tasks[direction === 'up' ? idx - 1 : idx + 1];
+        if (idx < 0 || !neighbor) return false;
+        moving = true;
+        try {
+          const next = await run(
+            () =>
+              api.post('/api/task/move', {
+                date: s.note.date,
+                direction,
+                task: blockOf(task),
+                neighbor: blockOf(neighbor),
+              }),
+            null,
+            (n) => {
+              const same = (t) => t.raw === task.raw && t.children.join('\n') === task.children.join('\n');
+              const moved =
+                n.tasks?.find((t) => t.id === task.id && same(t)) ??
+                n.tasks
+                  ?.filter(same)
+                  .sort((a, b) => Math.abs(a.line - neighbor.line) - Math.abs(b.line - neighbor.line))[0];
+              if (moved) setSelected((sel) => (sel ? { ...sel, id: moved.id, line: moved.line } : sel));
+            },
+          );
+          return !!next;
+        } finally {
+          moving = false;
+        }
+      },
+      addLog: async (task, context, date, text) => {
+        const next = await run(
+          () =>
+            api.post(
+              '/api/context/log',
+              context
+                ? { id: context.id, date, text, task: target(task) }
+                : { key: task.key, date, text, task: target(task) },
+            ),
+          '作業ログを記録しました',
+        );
+        return !!next;
+      },
+      removeLog: async (context, entry) => {
+        if (!context) return false;
+        if (!window.confirm(`この作業ログを削除しますか？\n\n${entry.date} ${entry.text}`)) return false;
+        const next = await run(
+          () => api.post('/api/context/log/delete', { id: context.id, logId: entry.id }),
+          '作業ログを削除しました',
+        );
+        return !!next;
+      },
+      rebind: async (id, taskId) => {
+        const task = stateRef.current.tasks.find((t) => t.id === taskId);
+        if (!task) return;
+        await run(() => api.post('/api/context/rebind', { id, taskId }), '紐付けました', () =>
+          setSelected({ kind: 'task', id: taskId, line: task.line, slot: ++slotRef.current })
+        );
+      },
+    };
+  }, []);
+
+  const filtered = useMemo(() => {
+    if (!state) return [];
+    const q = query.trim().toLowerCase();
+    if (!q) return state.tasks;
+    return state.tasks.filter((t) =>
+      [t.body, ...t.children, ...t.tags.map((x) => `#${x}`)].some((s) => s.toLowerCase().includes(q))
+    );
+  }, [state?.tasks, query]);
+
+  const grouped = useMemo(() => {
+    const g = { overdue: [], week: [], later: [], none: [], done: [] };
+    for (const t of filtered) (t.checked ? g.done : g[t.group]).push(t);
+    return g;
+  }, [filtered]);
+
+  // Obsidian 側で本文が変わって id が変わったときは、同じ行のタスクを選んだままにする
+  const selectedTask = selected?.kind === 'task'
+    ? state?.tasks.find((t) => t.id === selected.id) ?? state?.tasks.find((t) => t.line === selected.line) ?? null
+    : null;
+  useEffect(() => {
+    if (selectedTask && selected && (selectedTask.id !== selected.id || selectedTask.line !== selected.line)) {
+      setSelected((s) => ({ ...s, id: selectedTask.id, line: selectedTask.line }));
+    }
+  }, [selectedTask?.id, selectedTask?.line]);
+  // 並べ替えはノート順の表示で、検索欄が空のときだけ
+  const movable = view === 'note' && query.trim() === '' && !!state?.note;
+  const lastIdx = (state?.tasks.length ?? 0) - 1;
+  const selectedIdx = selectedTask ? state.tasks.indexOf(selectedTask) : -1;
+  // 別のタスクを選んだら詳細ペインの中を先頭に戻す。1 カラム（スマホ幅）では詳細ペインまでスクロールする
+  const detailRef = useRef(null);
+  useEffect(() => {
+    const el = detailRef.current;
+    if (!selected || !el) return;
+    el.scrollTop = 0;
+    if (!selected.noScroll && window.matchMedia('(max-width: 860px)').matches) el.scrollIntoView({ block: 'start' });
+  }, [selected?.slot]);
+  const keyRef = useRef(null);
+  keyRef.current = { movable, task: selectedTask };
+  // 選択中の行で Alt+↑ / Alt+↓。入力欄にフォーカスがあるときは何もしない
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      const { movable: ok, task } = keyRef.current;
+      if (!ok || !task) return;
+      e.preventDefault();
+      actions.move(task, e.key === 'ArrowUp' ? 'up' : 'down');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  // 履歴を ID で遡るのは、その ID の先頭行のときだけ（同じ ID の 2 行目以降は本文の一致だけで遡る。ID だと先頭行を追ってしまう）
+  const historyId = selectedTask?.taskId && state.tasks.find((t) => t.taskId === selectedTask.taskId) === selectedTask
+    ? selectedTask.taskId
+    : null;
+  const selectedOrphan = selected?.kind === 'orphan' ? state?.orphans.find((o) => o.id === selected.id) : null;
+  const note = state?.note;
+
+  return html`<div>
+    <header class="header" ref=${headerRef}>
+      <div class="header-top">
+        <h1>Task Board</h1>
+        <div class="note-info" data-note-info>
+          ${state === null
+            ? '読み込み中…'
+            : note
+            ? html`表示中: <strong data-note-date>${note.date}</strong> のデイリーノート（${state.tasks.length} 件） ·
+                <a href=${note.obsidianUrl}>Obsidian で開く</a>`
+            : '表示できるデイリーノートがありません'}
+        </div>
+        <input
+          class="search"
+          type="search"
+          placeholder="検索"
+          aria-label="検索"
+          value=${query}
+          onInput=${(e) => setQuery(e.currentTarget.value)}
+        />
+      </div>
+      <div class="statusbar">
+        <${Notice} notice=${notice} onReload=${reload} onClose=${() => setNotice(null)} />
+        <${SyncStatus} />
+      </div>
+    </header>
+    <main
+      class=${`main${listW.width !== null ? ' custom' : ''}`}
+      style=${listW.width !== null ? `--list-w: ${listW.width}px` : ''}
+      ref=${mainRef}
+    >
+      <div class="panel list-panel" data-list ref=${listRef}>
+        <${AddForm} actions=${actions} disabled=${busy || !note} />
+        <div class="view-switch" role="tablist" aria-label="一覧の表示">
+          ${VIEWS.map((v) =>
+            html`<button
+              key=${v.id}
+              type="button"
+              role="tab"
+              aria-selected=${view === v.id}
+              class=${view === v.id ? 'active' : ''}
+              data-view=${v.id}
+              onClick=${() => setView(v.id)}
+            >
+              ${v.label}
+            </button>`
+          )}
+        </div>
+        <${IdBar}
+          missing=${state?.missingIds ?? 0}
+          duplicateIds=${state?.duplicateIds}
+          disabled=${busy || !note}
+          onAssign=${actions.assignIds}
+        />
+        ${view === 'note'
+          ? html`<section class="note-list" data-group="note" ref=${noteListRef}>
+              <div class="group-title"><span>ノート順</span><span>${filtered.length}</span></div>
+              <div class="drop-line" data-drop-line ref=${dropLineRef} aria-hidden="true"></div>
+              ${filtered.length === 0
+                ? html`<div class="empty">なし</div>`
+                : filtered.map((t) =>
+                  html`<${TaskRow}
+                    key=${t.id}
+                    task=${t}
+                    selected=${t.id === selectedTask?.id}
+                    hasContext=${!!(t.contextId && state.contexts[t.contextId])}
+                    actions=${actions}
+                    movable=${movable}
+                    dragging=${t.id === draggingId}
+                  />`
+                )}
+            </section>`
+          : null}
+        ${view !== 'due' ? null : GROUPS.map((g) =>
+          html`<${Group}
+            key=${g.id}
+            title=${g.label}
+            cls=${g.id}
+            tasks=${grouped[g.id]}
+            state=${state ?? { contexts: {} }}
+            selectedId=${selectedTask?.id}
+            actions=${actions}
+          />`
+        )}
+        ${view !== 'due' ? null : html`<details class="group" data-group="done">
+          <summary><div class="group-title"><span>完了</span><span>${grouped.done.length}</span></div></summary>
+          ${grouped.done.map((t) =>
+            html`<${TaskRow}
+              key=${t.id}
+              task=${t}
+              selected=${t.id === selectedTask?.id}
+              hasContext=${!!(t.contextId && state.contexts[t.contextId])}
+              actions=${actions}
+            />`
+          )}
+        </details>`}
+        <section data-group="orphans">
+          <div class="group-title"><span>未紐付けのコンテキスト</span><span>${state?.orphans.length ?? 0}</span></div>
+          ${(state?.orphans ?? []).length === 0
+            ? html`<div class="empty">なし</div>`
+            : state.orphans.map((o) =>
+              html`<${OrphanRow} key=${o.id} orphan=${o} selected=${o.id === selectedOrphan?.id} actions=${actions} />`
+            )}
+        </section>
+      </div>
+      <${ColResizer}
+        width=${listW.width}
+        bounds=${listW.bounds}
+        listRef=${listRef}
+        onChange=${listW.setStored}
+        onCommit=${commitListWidth}
+      />
+      <div class="panel detail" data-detail-pane ref=${detailRef}>
+        ${selectedTask && note
+          ? html`<${TaskDetail}
+            key=${selected.slot}
+            task=${selectedTask}
+            historyId=${historyId}
+            context=${selectedTask.contextId ? state.contexts[selectedTask.contextId] : null}
+            note=${note}
+            today=${state.today}
+            movable=${movable}
+            canUp=${selectedIdx > 0}
+            canDown=${selectedIdx >= 0 && selectedIdx < lastIdx}
+            actions=${actions}
+          />`
+          : selectedOrphan
+          ? html`<${OrphanDetail}
+            key=${selectedOrphan.id}
+            orphan=${selectedOrphan}
+            context=${state.contexts[selectedOrphan.id]}
+            tasks=${state.tasks}
+            actions=${actions}
+          />`
+          : html`<div class="placeholder">左の一覧からタスクを選ぶと、詳細とコンテキストが出ます。</div>`}
+      </div>
+    </main>
+  </div>`;
+};
+
+render(html`<${App} />`, document.getElementById('app'));

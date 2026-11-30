@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  dueGroup,
+  editBodyLine,
+  insertIndex,
+  InvalidInputError,
+  newTaskLine,
+  normalizeKey,
+  parseTask,
+  setDueLine,
+  stripTaskId,
+  taskIdOf,
+  todoBlocks,
+  todoRange,
+  toggleLine,
+  withTaskId,
+} from './todo.ts';
+import { readText } from './testutil.ts';
+
+const NOTE = await readText(new URL('../fixtures/vault/daily_note/2026-11-28.md', import.meta.url));
+const LINES = NOTE.split('\n');
+
+test('todoRange: ## Todo から次の # / ## 見出しの手前まで（### では終わらない）', () => {
+  const r = todoRange(LINES)!;
+  assert.deepEqual(LINES[r[0]], '## Todo');
+  assert.deepEqual(LINES[r[1]], '## Habits');
+});
+
+test('todoRange: 見出しが無ければ null、行全体の一致だけを見る', () => {
+  assert.deepEqual(todoRange(['# x', '## Todos', '- [ ] a']), null);
+  assert.deepEqual(todoRange([' ## Todo', '- [ ] a']), null);
+});
+
+test('todoBlocks: トップレベルの - [ 行とインデント行を 1 ブロックにする', () => {
+  const blocks = todoBlocks(LINES);
+  assert.deepEqual(blocks.length, 8);
+  assert.deepEqual(blocks[0].children, ['    - 目次だけ先に決める', '    - 図は後回し']);
+  // 地の文の後のインデント行はどのブロックにも入らない
+  assert.deepEqual(blocks[6].raw, '- [ ] 小見出しの下のタスク [due:: 2026-11-30]');
+  assert.deepEqual(blocks[6].children, []);
+  assert.deepEqual(blocks[7].raw, '- [/] 進行中のタスク');
+  // Habits のチェックボックスは拾わない
+  assert.deepEqual(blocks.some((b) => b.raw.includes('散歩')), false);
+});
+
+test('insertIndex: リスト最終行の直後、リストが無ければ見出しの直後', () => {
+  assert.deepEqual(LINES[insertIndex(LINES)! - 1], '- [/] 進行中のタスク');
+  assert.deepEqual(insertIndex(['# d', '', '## Todo', '', '## Habits']), 3);
+  assert.deepEqual(insertIndex(['## Todo', '- [ ] a', '    - sub', '', '## H']), 3);
+  assert.deepEqual(insertIndex(['# none']), null);
+});
+
+test('normalizeKey: チェック状態・due・blockid・空白を除く', () => {
+  const a = normalizeKey('- [ ] 資料を作る（定例）  [[work/tasks/資料作成]] [due:: 2026-11-27] ^e41560');
+  const b = normalizeKey('- [x] 資料を作る（定例） [[work/tasks/資料作成]] [due:: 2026-12-01]');
+  const c = normalizeKey('- [ ]   資料を作る（定例） [[work/tasks/資料作成]]   ');
+  assert.deepEqual(a, '資料を作る（定例） [[work/tasks/資料作成]]');
+  assert.deepEqual(b, a);
+  assert.deepEqual(c, a);
+  assert.deepEqual(normalizeKey('- [ ] a [due:: 2026-01-01] b'), 'a b');
+});
+
+test('parseTask: 期限・リンク・タグ・blockid を取り出す', () => {
+  const t = parseTask('- [ ] 週次レビューの準備 [[work/tasks/週次レビュー|レビュー]] #review [due:: 2026-12-03] ^abc-1');
+  assert.deepEqual(t.checked, false);
+  assert.deepEqual(t.due, '2026-12-03');
+  assert.deepEqual(t.links, ['work/tasks/週次レビュー|レビュー']);
+  assert.deepEqual(t.tags, ['review']);
+  assert.deepEqual(t.blockId, 'abc-1');
+  assert.deepEqual(t.body, '週次レビューの準備 [[work/tasks/週次レビュー|レビュー]] #review');
+  assert.deepEqual(parseTask('- [x] done').checked, true);
+  assert.deepEqual(parseTask('- [/] doing').status, '/');
+  assert.deepEqual(parseTask('- [/] doing').checked, false);
+  assert.deepEqual(parseTask('- [X] done').checked, true);
+});
+
+test('toggleLine: チェック状態だけを変える', () => {
+  assert.deepEqual(toggleLine('- [ ] a [due:: 2026-01-01] ^id', true), '- [x] a [due:: 2026-01-01] ^id');
+  assert.deepEqual(toggleLine('- [x] a', false), '- [ ] a');
+  assert.throws(() => toggleLine('普通の行', true), InvalidInputError);
+});
+
+test('editBodyLine: 状態・期限・blockid を保って本文を差し替える', () => {
+  assert.deepEqual(
+    editBodyLine('- [x] 古い本文 [due:: 2026-11-27] ^e41560', '新しい本文 [[link]]'),
+    '- [x] 新しい本文 [[link]] [due:: 2026-11-27] ^e41560',
+  );
+  assert.deepEqual(editBodyLine('- [ ] a', '  b  '), '- [ ] b');
+  assert.throws(() => editBodyLine('- [ ] a', 'b\nc'), InvalidInputError);
+  assert.throws(() => editBodyLine('- [ ] a', '   '), InvalidInputError);
+});
+
+test('setDueLine: 期限の追加・変更・削除', () => {
+  assert.deepEqual(setDueLine('- [ ] a', '2026-12-01'), '- [ ] a [due:: 2026-12-01]');
+  assert.deepEqual(setDueLine('- [ ] a ^blk', '2026-12-01'), '- [ ] a [due:: 2026-12-01] ^blk');
+  assert.deepEqual(setDueLine('- [ ] a [due:: 2026-11-01] #t ^blk', '2026-12-01'), '- [ ] a [due:: 2026-12-01] #t ^blk');
+  assert.deepEqual(setDueLine('- [ ] a [due:: 2026-11-01] ^blk', null), '- [ ] a ^blk');
+  assert.deepEqual(setDueLine('- [ ] a [due:: 2026-11-01] b', null), '- [ ] a b');
+  assert.deepEqual(setDueLine('- [ ] a [due:: 2026-11-01]', null), '- [ ] a');
+  assert.throws(() => setDueLine('- [ ] a', '12/01'), InvalidInputError);
+});
+
+test('newTaskLine: 改行と空文字は受け付けない', () => {
+  assert.deepEqual(newTaskLine('新規', null), '- [ ] 新規');
+  assert.deepEqual(newTaskLine('新規', '2026-12-01'), '- [ ] 新規 [due:: 2026-12-01]');
+  assert.throws(() => newTaskLine('a\r\nb', null), InvalidInputError);
+  assert.throws(() => newTaskLine('', null), InvalidInputError);
+});
+
+test('dueGroup: 期限切れ / 今週（7日以内）/ それ以降 / 期限なし', () => {
+  const today = '2026-11-30';
+  assert.deepEqual(dueGroup('2026-11-29', today), 'overdue');
+  assert.deepEqual(dueGroup('2026-11-30', today), 'week');
+  assert.deepEqual(dueGroup('2026-12-07', today), 'week');
+  assert.deepEqual(dueGroup('2026-12-08', today), 'later');
+  assert.deepEqual(dueGroup(null, today), 'none');
+  assert.deepEqual(dueGroup('いつか', today), 'none');
+});
+
+// ---- 行の ID（[id:: ]） ----
+
+const WITH_ID_CASES: { line: string; expected: string; emptyField?: boolean }[] = JSON.parse(
+  await readText(new URL('../fixtures/id/with-id-cases.json', import.meta.url)),
+);
+
+test('parseTask: [id:: ] を taskId として取り出し、本文の表示からは除く', () => {
+  const t = parseTask('- [ ] 請求書を見る #todo [due:: 2026-12-01] [id:: k7m2qx] ^blk01');
+  assert.equal(t.taskId, 'k7m2qx');
+  assert.equal(t.body, '請求書を見る #todo');
+  assert.equal(t.due, '2026-12-01');
+  assert.equal(t.blockId, 'blk01');
+  assert.equal(parseTask('- [ ] ID なし').taskId, null);
+  assert.equal(parseTask('- [ ] 空の ID [id:: ]').taskId, null);
+  // 空の欄は飛ばし、空でない最初の値
+  assert.equal(taskIdOf('- [ ] a [id:: ] [id:: b8n3wy]'), 'b8n3wy');
+  assert.equal(taskIdOf('- [ ] a [id::   b8n3wy  ]'), 'b8n3wy');
+});
+
+test('normalizeKey: ID の有無・位置でキーが変わらない', () => {
+  for (const { line, expected } of WITH_ID_CASES) {
+    assert.equal(normalizeKey(expected), normalizeKey(line), line);
+  }
+  assert.equal(normalizeKey('- [ ] a [id:: x] [due:: 2026-12-01]'), normalizeKey('- [ ] a [due:: 2026-12-01]'));
+});
+
+test('withTaskId / stripTaskId: 位置は本文・due の後ろ、^blockid の前。ID 以外は 1 文字も変えない', () => {
+  for (const { line, expected, emptyField } of WITH_ID_CASES) {
+    const out = withTaskId(line, 'k7m2qx');
+    assert.equal(out, expected, line);
+    // 空の [id:: ] に値を入れた行は、ID を外すと欄ごと消える（それ以外は元に戻る）
+    if (!emptyField) assert.equal(stripTaskId(out), line, line);
+    // 何度付けても 1 つだけ
+    assert.equal(withTaskId(out, 'zzzzzz'), out, line);
+  }
+  // すでに ID があれば変えない
+  assert.equal(withTaskId('- [ ] a [id:: b8n3wy]', 'k7m2qx'), '- [ ] a [id:: b8n3wy]');
+});
+
+test('editBodyLine: ID を保つ。ID が無ければ newId を付ける。本文に [id:: を含めたら 400', () => {
+  const line = '- [/] 古い本文 [due:: 2026-12-01] [id:: k7m2qx] ^blk01';
+  assert.equal(editBodyLine(line, '新しい本文'), '- [/] 新しい本文 [due:: 2026-12-01] [id:: k7m2qx] ^blk01');
+  // 既存の ID があれば newId は使わない
+  assert.equal(editBodyLine(line, '新しい本文', 'zzzzzz'), '- [/] 新しい本文 [due:: 2026-12-01] [id:: k7m2qx] ^blk01');
+  assert.equal(editBodyLine('- [ ] a ^b1', 'b', 'b8n3wy'), '- [ ] b [id:: b8n3wy] ^b1');
+  assert.equal(editBodyLine('- [ ] a', 'b'), '- [ ] b');
+  assert.throws(() => editBodyLine(line, 'x [id:: abcdef]'), InvalidInputError);
+});
+
+test('setDueLine: ID を保つ。期限を足すときは [id:: ] の手前。ID が無ければ newId を付ける', () => {
+  const line = '- [ ] a [id:: k7m2qx] ^blk01';
+  assert.equal(setDueLine(line, '2026-12-01'), '- [ ] a [due:: 2026-12-01] [id:: k7m2qx] ^blk01');
+  assert.equal(
+    setDueLine('- [ ] a [due:: 2026-11-01] [id:: k7m2qx]', '2026-12-01'),
+    '- [ ] a [due:: 2026-12-01] [id:: k7m2qx]',
+  );
+  assert.equal(setDueLine('- [ ] a [due:: 2026-11-01] [id:: k7m2qx]', null), '- [ ] a [id:: k7m2qx]');
+  assert.equal(setDueLine('- [ ] a ^blk01', '2026-12-01', 'b8n3wy'), '- [ ] a [due:: 2026-12-01] [id:: b8n3wy] ^blk01');
+  assert.equal(setDueLine('- [ ] a [due:: 2026-11-01]', null, 'b8n3wy'), '- [ ] a [id:: b8n3wy]');
+  // 既存の ID があれば newId は使わない
+  assert.equal(setDueLine(line, null, 'zzzzzz'), line);
+});
+
+test('newTaskLine: id を due の後ろに付ける。本文に [id:: を含めたら 400', () => {
+  assert.equal(newTaskLine('a', '2026-12-01', 'k7m2qx'), '- [ ] a [due:: 2026-12-01] [id:: k7m2qx]');
+  assert.equal(newTaskLine('a', null, 'k7m2qx'), '- [ ] a [id:: k7m2qx]');
+  assert.throws(() => newTaskLine('a [id:: k7m2qx]', null), InvalidInputError);
+});
