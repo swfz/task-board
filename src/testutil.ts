@@ -50,3 +50,23 @@ export const eolCounts = (text: string): { crlf: number; lf: number; doubleCr: b
   const crlf = (text.match(/\r\n/g) ?? []).length;
   return { crlf, lf: (text.match(/\n/g) ?? []).length - crlf, doubleCr: text.includes('\r\r') };
 };
+
+/** 振り返り材料の取り込み（import-retro）の確認用フィクスチャ（fixtures/retro/）の複製。振り返り材料のディレクトリも含む */
+export const makeRetroFixture = async (): Promise<{
+  dir: string;
+  vault: string;
+  contexts: string;
+  backup: string;
+  retro: string;
+}> => {
+  const dir = await tempDir();
+  const src = fileURLToPath(new URL('../fixtures/retro/', import.meta.url));
+  for (const d of ['vault', 'contexts', 'retrospectives']) await cp(join(src, d), join(dir, d), { recursive: true });
+  return {
+    dir,
+    vault: join(dir, 'vault'),
+    contexts: join(dir, 'contexts'),
+    backup: join(dir, 'backup'),
+    retro: join(dir, 'retrospectives'),
+  };
+};
