@@ -105,9 +105,15 @@ export interface ScanResult {
  * dates（新しい順）を先頭から読み、キーのブロックを探す。
  * 見つからないノートが maxMisses 件続いたら止め、maxNotes 件読んだら打ち切る
  */
+/**
+ * find がこれを返したノートは「Todo が 1 件も無いノート」（休日など）。見つからなかった扱いにするが、
+ * タスクが消えた証拠ではないので、連続で見つからない件数（maxMisses）には数えない
+ */
+export const NO_TODO = Symbol('no-todo');
+
 export const scan = async (
   datesNewestFirst: string[],
-  find: (date: string) => Promise<Snapshot | null>,
+  find: (date: string) => Promise<Snapshot | null | typeof NO_TODO>,
   maxMisses = MAX_MISSES,
   maxNotes = MAX_NOTES,
 ): Promise<ScanResult> => {
@@ -115,9 +121,13 @@ export const scan = async (
   let misses = 0;
   for (const date of datesNewestFirst) {
     if (entries.length >= maxNotes) return { entries, truncated: true, hasMore: true };
-    const snap = await find(date);
-    entries.push({ date, snap });
-    misses = snap ? 0 : misses + 1;
+    const found = await find(date);
+    if (found === NO_TODO) {
+      entries.push({ date, snap: null });
+      continue;
+    }
+    entries.push({ date, snap: found });
+    misses = found ? 0 : misses + 1;
     if (misses >= maxMisses) return { entries, truncated: false, hasMore: entries.length < datesNewestFirst.length };
   }
   return { entries, truncated: false, hasMore: false };
@@ -237,7 +247,9 @@ export class HistoryService {
       async (date) => {
         const note = await this.vault.readNote(date);
         deps.push({ date, mtime: note.mtime });
-        const b = findBlock(this.index(note), taskId, keys);
+        const index = this.index(note);
+        if (index.byKey.size === 0) return NO_TODO;
+        const b = findBlock(index, taskId, keys);
         if (!b) return null;
         const k = parseTask(b.raw).key;
         if (keys[keys.length - 1] !== k) keys.push(k);

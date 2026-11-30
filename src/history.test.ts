@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, utimes } from 'node:fs/promises';
 import type { ScanEntry, Snapshot } from './history.ts';
-import { buildEvents, findBlock, HistoryService, indexNote, MAX_NOTES, scan } from './history.ts';
+import { buildEvents, findBlock, HistoryService, indexNote, MAX_NOTES, NO_TODO, scan } from './history.ts';
 import { todoBlocks } from './todo.ts';
 import { Vault } from './vault.ts';
 import { makeFixture, makeIdFixture, readText, removeDir, tempDir, writeText } from './testutil.ts';
@@ -97,9 +97,9 @@ test('HistoryService: フィクスチャで追加日とイベントを出す（�
       done.events.filter((e) => e.type !== 'added'),
       [{ date: '2026-11-28', type: 'status_changed', from: ' ', to: 'x' }],
     );
-    // 見つからないキー
+    // 見つからないキー。Todo の無いノートが 1 件あり、連続の件数に数えないので 7 + 1 件読む
     const none = await h.get('存在しないタスク', '2026-11-28');
-    assert.deepEqual([none.addedDate, none.found, none.scanned, none.events], [null, 0, 7, []]);
+    assert.deepEqual([none.addedDate, none.found, none.scanned, none.events], [null, 0, 8, []]);
   } finally {
     await removeDir(f.dir);
   }
@@ -203,4 +203,15 @@ test('findBlock: ID が先、無ければ新しく見えたキーから順に。
   assert.equal(findBlock(idx, 'zzzzzz', ['同じ本文', '無い本文'])?.line, 2);
   // ID の無いタスクは従来どおり、同じキーの先頭（ID の有無を見ない）
   assert.equal(findBlock(idx, null, ['同じ本文'])?.line, 1);
+});
+
+test('scan: Todo が 1 件も無いノート（休日など）は、連続で見つからない件数に数えない', async () => {
+  // d20 で見つかった後、Todo の無いノートが 9 件続き、その先の d10 でまた見つかる
+  const dates = Array.from({ length: 21 }, (_, i) => `d${String(20 - i).padStart(2, '0')}`);
+  const empty = new Set(['d19', 'd18', 'd17', 'd16', 'd15', 'd14', 'd13', 'd12', 'd11']);
+  const r = await scan(dates, async (d) => (empty.has(d) ? NO_TODO : d === 'd20' || d === 'd10' ? snap(' ', null) : null));
+  const hits = r.entries.filter((e) => e.snap).map((e) => e.date);
+  assert.deepEqual(hits, ['d20', 'd10']);
+  // d10 の後は Todo のあるノートで 7 件続けて見つからず止まる
+  assert.deepEqual(r.entries.at(-1)?.date, 'd03');
 });

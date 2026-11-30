@@ -1,0 +1,10 @@
+[
+  {"text": "a\r\nb\r\n", "at": 1, "added": ["x"], "expected": "a\r\nx\r\nb\r\n"},
+  {"text": "a\r\nb\r\n", "at": 2, "added": ["x", "y"], "expected": "a\r\nb\r\nx\r\ny\r\n"},
+  {"text": "a\r\nb", "at": 2, "added": ["x"], "expected": "a\r\nb\r\nx"},
+  {"text": "a\nb", "at": 2, "added": ["x"], "expected": "a\nb\nx"},
+  {"text": "a", "at": 1, "added": ["x"], "expected": "a\nx"},
+  {"text": "a\r\nb", "at": 0, "added": ["x"], "expected": "x\r\na\r\nb"},
+  {"text": "a\r\nb\nc\n", "at": 1, "added": ["x"], "expected": "a\r\nx\r\nb\nc\n"},
+  {"text": "a\r\nb\nc\n", "at": 2, "added": ["x"], "expected": "a\r\nb\nx\nc\n"}
+]

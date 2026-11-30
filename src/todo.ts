@@ -1,5 +1,8 @@
 // デイリーノートの `## Todo` を読む・1 行だけ書き換えるための純粋ロジック。
 // パース規則は bin/carry-todos（Ruby）の todo_range / todo_blocks に合わせている。
+// lines は `\r` を除いた行（eol.ts の splitLines / parseLines）を受け取る。CRLF のノートも LF と同じに読める。
+
+import { hasLineBreak } from './eol.ts';
 
 export const TODO_HEADING = '## Todo';
 
@@ -162,12 +165,10 @@ export const parseTask = (line: string): ParsedTask => {
   };
 };
 
-const hasNewline = (s: string): boolean => /[\r\n]/.test(s);
-
 export class InvalidInputError extends Error {}
 
 const assertSingleLine = (s: string, label: string): void => {
-  if (hasNewline(s)) throw new InvalidInputError(`${label} に改行は使えません`);
+  if (hasLineBreak(s)) throw new InvalidInputError(`${label} に改行は使えません`);
 };
 
 /** チェック状態を切り替えた行 */
