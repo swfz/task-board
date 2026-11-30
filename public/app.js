@@ -765,7 +765,7 @@ const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, mov
           />
           <button class="primary" type="button" onClick=${saveBody}>保存</button>
           <button type="button" onClick=${() => (setEditing(false), setBody(task.body))}>取消</button>`
-        : html`<span class="title-text" data-title>${task.body}</span>
+        : html`<span class="title-text" data-title title=${task.body}>${stripTags(task.body)}</span>
           <button type="button" onClick=${() => setEditing(true)}>編集</button>
           <button class="danger" type="button" onClick=${() => actions.remove(task)}>削除</button>`}
     </div>

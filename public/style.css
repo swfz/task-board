@@ -839,14 +839,17 @@ body.row-dragging * {
 
 /* タグの付け外し（一覧の行・詳細ペイン）。出し入れする要素はすべて重ねるか、枠を常に確保して周りを動かさない */
 /* チップの × はチップの中に absolute で重ね、ホバーで visibility だけを切り替える（チップの幅を変えない） */
+/* 短いタグでも × の左に絞り込み用のクリック範囲が残るよう、チップの最小幅を常に取る（ホバーで幅は変えない） */
 .tag-chip {
   position: relative;
+  min-width: 34px;
+  text-align: center;
 }
 .tag-x {
   position: absolute;
   top: 0;
   right: 0;
-  width: 18px;
+  width: 16px;
   height: 20px;
   padding: 0;
   border: none;
