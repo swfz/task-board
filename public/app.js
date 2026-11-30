@@ -393,7 +393,8 @@ const DueCell = ({ task, actions }) => {
     data-due
     title="クリックで期限を変更"
     onClick=${(e) => {
-      if (withModifier(e)) return;
+      // 修飾キー付きなら行の選択に回す。ただし編集中の入力欄の中のクリックは従来どおり行に伝えない
+      if (withModifier(e) && !editing) return;
       e.stopPropagation();
       setEditing(true);
     }}
@@ -411,8 +412,8 @@ class TaskRow extends Pure {
       class=${`row${selected ? ' selected' : ''}${task.checked ? ' done' : ''}${dragging ? ' dragging' : ''}`}
       data-task-id=${task.id}
       onMouseDown=${(e) => {
-        // Shift+クリックで本文の文字が範囲選択されないようにする
-        if (e.shiftKey) e.preventDefault();
+        // Shift+クリックで本文の文字が範囲選択されないようにする（行の中で開いたタグ・期限の入力欄は除く）
+        if (e.shiftKey && !e.target.closest?.('input, textarea')) e.preventDefault();
       }}
       onClick=${(e) => actions.select(task.id, e)}
     >
@@ -430,8 +431,11 @@ class TaskRow extends Pure {
         aria-label="完了"
         onClick=${(e) => {
           e.preventDefault();
-          // 修飾キー付きなら完了を切り替えず、行の選択に回す
-          if (withModifier(e)) return;
+          // 修飾キー付きなら完了を切り替えず、行の選択に回す。フォーカスを残すと Esc・Alt+↑↓ が入力欄扱いで効かないので外す
+          if (withModifier(e)) {
+            e.currentTarget.blur();
+            return;
+          }
           e.stopPropagation();
           actions.toggle(task);
         }}
@@ -1393,7 +1397,9 @@ const App = () => {
       select: (id, e) => {
         const { picked: cur, visible, primaryId } = selRef.current;
         if (e?.shiftKey) {
-          const range = rangeIds(visible, anchorRef.current ?? primaryId, id);
+          // アンカーが一覧に無い（編集・並べ替えで id が変わった）ときは、詳細ペインの行を起点にする
+          const anchor = visible.includes(anchorRef.current) ? anchorRef.current : primaryId;
+          const range = rangeIds(visible, anchor, id);
           setPicked(range.length > 1 ? range : []);
           focus(id);
           return;
