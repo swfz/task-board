@@ -272,12 +272,23 @@ const TagPopover = ({ task, actions }) => {
   </div>`;
 };
 
-const renderMarkdown = (src) => {
-  const text = src.replace(/^---\n[\s\S]*?\n---\n?/, '').replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) =>
-    `\`${a ?? t}\``
-  );
-  return DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: true }));
-};
+// 外部へのリンク（議事録・Slack など）は、ボードを残したまま新しいタブで開く
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'A' && /^https?:\/\//i.test(node.getAttribute('href') ?? '')) {
+    node.setAttribute('target', '_blank');
+    node.setAttribute('rel', 'noopener noreferrer');
+  }
+});
+
+/** Obsidian の [[リンク]] は Vault の外では開けないので、コード表記で名前だけ見せる */
+const wikiToCode = (src) =>
+  src.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) => `\`${a ?? t}\``);
+
+const renderMarkdown = (src) =>
+  DOMPurify.sanitize(marked.parse(wikiToCode(src.replace(/^---\n[\s\S]*?\n---\n?/, '')), { gfm: true, breaks: true }));
+
+/** 1 行のテキスト（サブ項目・作業ログ）の中の Markdown リンクと URL を押せるようにする */
+const renderInline = (src) => DOMPurify.sanitize(marked.parseInline(wikiToCode(src), { gfm: true }));
 
 const sameJson = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -528,7 +539,8 @@ const LinkNote = ({ link }) => {
 const ContextEditor = ({ task, context, actions }) => {
   const serverBody = context?.body ?? '';
   const [draft, setDraft] = useState(serverBody);
-  const [tab, setTab] = useState('edit');
+  // 本文があるときはプレビューで開き、中のリンクをそのまま押せるようにする
+  const [tab, setTab] = useState(serverBody ? 'preview' : 'edit');
   const [saveState, setSaveState] = useState('idle');
   const dirty = draft !== serverBody;
   const base = useRef(serverBody);
@@ -707,7 +719,7 @@ const Timeline = ({ history, error, log, onRemove }) => {
           ? html`<li key=${`l:${it.entry.id}`} class="tl-item log" data-tl="log">
               <span class="tl-date">${it.date}</span>
               <span class="tl-kind">記録</span>
-              <span class="tl-text">${it.entry.text}</span>
+              <span class="tl-text" dangerouslySetInnerHTML=${{ __html: renderInline(it.entry.text) }}></span>
               <button type="button" class="tl-del" aria-label="作業ログを削除" title="削除" onClick=${() => onRemove(it.entry)}>
                 ×
               </button>
@@ -715,7 +727,9 @@ const Timeline = ({ history, error, log, onRemove }) => {
           : html`<li key=${`a:${it.order}`} class=${`tl-item auto ${it.event.type}`} data-tl="auto" data-type=${it.event.type}>
               <span class="tl-date">${it.date}</span>
               <span class="tl-kind">${EVENT_TITLE[it.event.type] ?? '自動'}</span>
-              <span class="tl-text">${eventText(it.event)}</span>
+              ${it.event.type === 'children_changed'
+                ? html`<span class="tl-text" dangerouslySetInnerHTML=${{ __html: renderInline(eventText(it.event)) }}></span>`
+                : html`<span class="tl-text">${eventText(it.event)}</span>`}
             </li>`
       )}
     </ol>`;
@@ -797,7 +811,7 @@ const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, mov
 
     <h2>サブ項目</h2>
     ${task.children.length
-      ? html`<ul class="children">${task.children.map((c, i) => html`<li key=${i}>${c.trim().replace(/^- /, '')}</li>`)}</ul>`
+      ? html`<ul class="children">${task.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
       : html`<div class="meta">なし</div>`}
 
     <h2>作業の時系列</h2>

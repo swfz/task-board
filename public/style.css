@@ -471,6 +471,9 @@ details.group[open] > summary .group-title > span:first-child::before {
   margin: 0;
   padding-left: 20px;
 }
+.children li {
+  overflow-wrap: anywhere;
+}
 .link-note {
   border: 1px solid var(--border);
   border-radius: 6px;
