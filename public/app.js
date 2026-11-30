@@ -296,6 +296,77 @@ class Pure extends Component {
   }
 }
 
+/**
+ * 行に重ねる期限の入力欄。Enter かフォーカスが外れたとき（作り直しで消えるときも）に、値が変わっていれば保存する。
+ * Esc は取り消し。空で確定したら期限を削除する。入力途中の日付（badInput）は保存しない。確定は 1 回だけ
+ */
+const DueInput = ({ task, actions, onDone }) => {
+  const ref = useRef(null);
+  const settled = useRef(false);
+  const latest = useRef(task);
+  latest.current = task;
+  // 消えるときは ref が先に外れることがあるので、最後に見た値を覚えておく
+  const seen = useRef({ value: task.due ?? '', bad: false });
+  const read = () => {
+    const el = ref.current;
+    if (el) seen.current = { value: el.value, bad: !!el.validity?.badInput };
+    return seen.current;
+  };
+  const finish = (save) => {
+    if (settled.current) return;
+    settled.current = true;
+    const { value, bad } = read();
+    onDone();
+    const t = latest.current;
+    const next = value || null;
+    if (!save || bad || next === (t.due ?? null)) return;
+    actions.setDue(t, next);
+  };
+  useEffect(() => {
+    ref.current?.focus();
+    return () => finish(true);
+  }, []);
+  return html`<input
+    type="date"
+    class="due-input"
+    ref=${ref}
+    aria-label="期限（行）"
+    data-due-input
+    value=${task.due ?? ''}
+    onClick=${(e) => e.stopPropagation()}
+    onInput=${read}
+    onKeyDown=${(e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(false);
+      }
+    }}
+    onBlur=${() => finish(true)}
+  />`;
+};
+
+/** 行の期限の欄。クリックでその場の入力欄を重ねて出す（行の選択にはしない）。期限の無い行はホバーで「期限＋」 */
+const DueCell = ({ task, actions }) => {
+  const [editing, setEditing] = useState(false);
+  const overdue = task.group === 'overdue' && !task.checked;
+  return html`<span
+    class=${`due${overdue ? ' overdue' : ''}${editing ? ' editing' : ''}`}
+    data-due
+    title="クリックで期限を変更"
+    onClick=${(e) => {
+      e.stopPropagation();
+      setEditing(true);
+    }}
+  >
+    ${task.due ?? html`<span class="due-add" aria-hidden="true">期限＋</span>`}
+    ${editing ? html`<${DueInput} task=${task} actions=${actions} onDone=${() => setEditing(false)} />` : null}
+  </span>`;
+};
+
 class TaskRow extends Pure {
   render({ task, selected, hasContext, actions, movable = false, dragging = false, tagOpen = false }) {
     const unresolved = task.links.some((l) => !l.path);
@@ -341,7 +412,7 @@ class TaskRow extends Pure {
         >＋</button>
         ${tagOpen ? html`<${TagPopover} task=${task} actions=${actions} />` : null}
       </span>
-      <span class=${`due${task.group === 'overdue' && !task.checked ? ' overdue' : ''}`}>${task.due ?? ''}</span>
+      <${DueCell} task=${task} actions=${actions} />
     </div>`;
   }
 }

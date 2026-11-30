@@ -968,3 +968,40 @@ body.row-dragging * {
   flex: 0 0 180px;
   width: 180px;
 }
+
+/* 行の期限の欄（その場で編集）。入力欄は欄の右端に absolute で重ね、行の高さ・列の幅を変えない。
+   「期限＋」は期限の無い行で、枠を常に取ったまま visibility だけで出し入れする */
+.row .due {
+  position: relative;
+  height: 22px;
+  line-height: 22px;
+  cursor: text;
+  white-space: nowrap;
+}
+.row .due:hover {
+  color: var(--accent);
+}
+.row .due-add {
+  visibility: hidden;
+  color: var(--muted);
+  opacity: 0.7;
+}
+.row:hover .due-add {
+  visibility: visible;
+}
+.row .due.editing .due-add {
+  visibility: hidden;
+}
+.row .due-input {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  z-index: 6;
+  width: 140px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 12px;
+  text-align: left;
+  border-color: var(--accent);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+}
