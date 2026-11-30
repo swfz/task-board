@@ -457,7 +457,10 @@ const LogForm = ({ today, onAdd }) => {
 
 /** 自動イベントと作業ログを 1 本にまとめる（新しい順）。同じ日の中では作業ログを先に出す */
 const mergeTimeline = (history, log) => {
-  const auto = (history?.events ?? []).map((e, i) => ({ kind: 'auto', date: e.date, order: i, event: e }));
+  // Only show known event types (e.g. drop `gap` from an older server process)
+  const auto = (history?.events ?? [])
+    .filter((e) => e.type in EVENT_TITLE)
+    .map((e, i) => ({ kind: 'auto', date: e.date, order: i, event: e }));
   const manual = (log ?? []).map((l, i) => ({ kind: 'log', date: l.date, order: i, entry: l }));
   return [...auto, ...manual].sort(
     (a, b) =>
