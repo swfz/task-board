@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node src/server.ts",
     "assign-ids": "node src/assign-ids.ts",
+    "import-retro": "node src/import-retro.ts",
     "test": "node --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
