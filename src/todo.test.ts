@@ -3,10 +3,12 @@ import { test } from 'node:test';
 import {
   dueGroup,
   editBodyLine,
+  editTagsLine,
   insertIndex,
   InvalidInputError,
   newTaskLine,
   normalizeKey,
+  normalizeTag,
   parseTask,
   setDueLine,
   stripTaskId,
@@ -185,4 +187,83 @@ test('newTaskLine: id を due の後ろに付ける。本文に [id:: を含め�
   assert.equal(newTaskLine('a', '2026-12-01', 'k7m2qx'), '- [ ] a [due:: 2026-12-01] [id:: k7m2qx]');
   assert.equal(newTaskLine('a', null, 'k7m2qx'), '- [ ] a [id:: k7m2qx]');
   assert.throws(() => newTaskLine('a [id:: k7m2qx]', null), InvalidInputError);
+});
+
+test('editTagsLine: 追加は本文の末尾（[due:: ]・[id:: ]・^blockid の前）に入れる', () => {
+  assert.equal(editTagsLine('- [ ] a', ['t'], []), '- [ ] a #t');
+  assert.equal(editTagsLine('- [ ] a   ', ['t'], []), '- [ ] a #t');
+  assert.equal(
+    editTagsLine('- [/] a [[x]] [due:: 2026-12-01] [id:: k7m2qx] ^blk01', ['t'], []),
+    '- [/] a [[x]] #t [due:: 2026-12-01] [id:: k7m2qx] ^blk01',
+  );
+  assert.equal(editTagsLine('- [ ] a [id:: k7m2qx]', ['t'], []), '- [ ] a #t [id:: k7m2qx]');
+  assert.equal(editTagsLine('- [ ] a ^blk01', ['t'], []), '- [ ] a #t ^blk01');
+  // 既存のタグの後ろに続けて足す。複数は指定順
+  assert.equal(editTagsLine('- [ ] a #x [due:: 2026-12-01]', ['y', 'z'], []), '- [ ] a #x #y #z [due:: 2026-12-01]');
+  // 空の [id:: ] の置き場がある行: タグはその前、newId は置き場に入れる
+  assert.equal(editTagsLine('- [ ] a [id:: ]', ['t'], [], 'b8n3wy'), '- [ ] a #t [id:: b8n3wy]');
+  // 先頭の # は省いてよい
+  assert.equal(editTagsLine('- [ ] a', ['#t'], []), '- [ ] a #t');
+});
+
+test('editTagsLine: 同じタグがすでにあれば足さない（期限の後ろにあっても）', () => {
+  const line = '- [ ] a #t [due:: 2026-12-01]';
+  assert.equal(editTagsLine(line, ['t'], []), line);
+  assert.equal(editTagsLine('- [ ] a [due:: 2026-12-01] #t', ['t'], []), '- [ ] a [due:: 2026-12-01] #t');
+  // 同じ入力に 2 回あっても 1 つだけ
+  assert.equal(editTagsLine('- [ ] a', ['t', 't'], []), '- [ ] a #t');
+  // 前方一致の別タグ（#tt）があっても #t は足す
+  assert.equal(editTagsLine('- [ ] a #tt', ['t'], []), '- [ ] a #tt #t');
+  // 変更が無ければ newId があっても ID は付けない
+  assert.equal(editTagsLine(line, ['t'], [], 'b8n3wy'), line);
+  // 大文字小文字だけが違うタグは同じものとして足さない（Obsidian と同じ）
+  assert.equal(editTagsLine('- [ ] a #Work', ['work'], []), '- [ ] a #Work');
+});
+
+test('editTagsLine: 全角スペースで区切られたタグを外しても空白が 1 つになる', () => {
+  assert.equal(editTagsLine('- [ ] a　#t　b', [], ['t']), '- [ ] a b');
+});
+
+test('editTagsLine: 削除はその #タグ だけを消し、前後の空白を 1 つにする', () => {
+  assert.equal(editTagsLine('- [ ] a #t b', [], ['t']), '- [ ] a b');
+  assert.equal(editTagsLine('- [ ] #t a', [], ['t']), '- [ ] a');
+  assert.equal(editTagsLine('- [ ] a #t', [], ['t']), '- [ ] a');
+  assert.equal(editTagsLine('- [ ] a  #t  b', [], ['t']), '- [ ] a b');
+  assert.equal(
+    editTagsLine('- [x] a #t [due:: 2026-12-01] [id:: k7m2qx] ^blk01', [], ['t']),
+    '- [x] a [due:: 2026-12-01] [id:: k7m2qx] ^blk01',
+  );
+  // 前方一致の別タグには触らない。同じタグが 2 つあれば両方消す
+  assert.equal(editTagsLine('- [ ] a #home #homework #home', [], ['home']), '- [ ] a #homework');
+  // 無いタグを外しても変わらない
+  assert.equal(editTagsLine('- [ ] a #x', [], ['t']), '- [ ] a #x');
+  // 外して足す
+  assert.equal(editTagsLine('- [ ] a #x [due:: 2026-12-01]', ['y'], ['x']), '- [ ] a #y [due:: 2026-12-01]');
+});
+
+test('editTagsLine: リンクの中の # には触らない', () => {
+  assert.equal(editTagsLine('- [ ] a [[note#t]] #t', [], ['t']), '- [ ] a [[note#t]]');
+  assert.equal(editTagsLine('- [ ] a [[x #t]]', [], ['t']), '- [ ] a [[x #t]]');
+  // リンクの中にしか無いので、タグとしては無い → 足す
+  assert.equal(editTagsLine('- [ ] a [[x #t]]', ['t'], []), '- [ ] a [[x #t]] #t');
+});
+
+test('editTagsLine / normalizeTag: 不正なタグ・本文が空になる削除・チェックボックス以外は InvalidInputError', () => {
+  for (const bad of ['', '#', 'a b', 'a#b', 'a[b', 'a]b', '##a', 'a\nb', 'a\tb']) {
+    assert.throws(() => normalizeTag(bad), InvalidInputError, bad);
+    assert.throws(() => editTagsLine('- [ ] a', [bad], []), InvalidInputError, bad);
+    assert.throws(() => editTagsLine('- [ ] a', [], [bad]), InvalidInputError, bad);
+  }
+  assert.equal(normalizeTag(' #日本語/sub-1 '), '日本語/sub-1');
+  assert.throws(() => editTagsLine('- [ ] #t', [], ['t']), InvalidInputError);
+  assert.throws(() => editTagsLine('- [ ] #t [due:: 2026-12-01]', [], ['t']), InvalidInputError);
+  assert.throws(() => editTagsLine('ただの行', ['t'], []), InvalidInputError);
+});
+
+test('editTagsLine: タグを変えると照合キーが変わる。ID が無ければ newId を付け、あれば保つ', () => {
+  const a = editTagsLine('- [ ] a ^blk01', ['t'], [], 'b8n3wy');
+  assert.equal(a, '- [ ] a #t [id:: b8n3wy] ^blk01');
+  assert.equal(normalizeKey(a), 'a #t');
+  assert.deepEqual(parseTask(a).tags, ['t']);
+  assert.equal(editTagsLine('- [ ] a [id:: k7m2qx]', ['t'], [], 'zzzzzz'), '- [ ] a #t [id:: k7m2qx]');
 });

@@ -5,7 +5,7 @@ import { readdir } from 'node:fs/promises';
 import { assignIds, assignIdsWithBackfill } from './assign-ids.ts';
 import { ContextStore } from './context.ts';
 import { HistoryService } from './history.ts';
-import { normalizeKey, parseTask, taskIdOf, todoBlocks, todoRange, toggleLine } from './todo.ts';
+import { editTagsLine, normalizeKey, parseTask, setDueLine, taskIdOf, todoBlocks, todoRange, toggleLine } from './todo.ts';
 import type { BlockRef } from './vault.ts';
 import { Vault } from './vault.ts';
 import { eolCounts, makeCrlfFixture, readText, removeDir, writeText } from './testutil.ts';
@@ -89,6 +89,32 @@ test('書く: 行の書き換え（完了の切り替え）で CRLF を保つ', 
     await v.replaceLine(d, 6, line, toggleLine(line, true));
   });
   assert.ok(out.includes('- [x] 請求書Cを送る'));
+});
+
+test('書く: タグの追加・削除と期限の変更・削除で CRLF を保つ', async () => {
+  const added = await sameAsLf(async (v, d) => {
+    const line = (await v.readNote(d)).lines[10];
+    await v.replaceLine(d, 10, line, editTagsLine(line, ['dummy'], [], 'aaaaa9'));
+  });
+  assert.ok(added.includes('- [ ] 備品Eを発注する #dummy [id:: aaaaa9] ^blk1\n'));
+  const removed = await sameAsLf(
+    async (v, d) => {
+      const line = (await v.readNote(d)).lines[8];
+      await v.replaceLine(d, 8, line, editTagsLine(line, [], ['dummy']));
+    },
+    (crlf) => crlf.replace('- [ ] 資料Dを読む', '- [ ] 資料Dを読む #dummy'),
+  );
+  assert.ok(removed.includes('- [ ] 資料Dを読む\n'));
+  const due = await sameAsLf(async (v, d) => {
+    const line = (await v.readNote(d)).lines[6];
+    await v.replaceLine(d, 6, line, setDueLine(line, '2026-12-24'));
+  });
+  assert.ok(due.includes('- [ ] 請求書Cを送る [due:: 2026-12-24]\n'));
+  const noDue = await sameAsLf(async (v, d) => {
+    const line = (await v.readNote(d)).lines[6];
+    await v.replaceLine(d, 6, line, setDueLine(line, null));
+  });
+  assert.ok(noDue.includes('- [ ] 請求書Cを送る\n'));
 });
 
 test('書く: 追加・削除・上下移動・並べ替え・ID 付与で CRLF を保ち、\\r が二重にならない', async () => {

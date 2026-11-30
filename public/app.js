@@ -122,7 +122,11 @@ const tagHue = (tag) => {
   return h;
 };
 
-const TagChips = ({ tags, onPick }) =>
+// The × is overlaid inside the chip (absolute), so showing it on hover never changes the chip width
+/** その行でタグの入力欄を開いているか（行番号と行の全文が一致するときだけ） */
+const tagOpenFor = (t, p) => !!p && p.line === t.line && p.raw === t.raw;
+
+const TagChips = ({ tags, onPick, onRemove }) =>
   tags.length === 0
     ? null
     : html`<span class="tags">${tags.map(
@@ -132,13 +136,141 @@ const TagChips = ({ tags, onPick }) =>
             key=${t}
             style=${`--h: ${tagHue(t)}`}
             title=${`#${t} で絞り込む`}
+            data-tag=${t}
             onClick=${(e) => {
               e.stopPropagation();
               onPick?.(t);
             }}
-            >${t}</span
+            >${t}${onRemove
+              ? html`<button
+                  type="button"
+                  class="tag-x"
+                  aria-label=${`#${t} を外す`}
+                  title=${`#${t} を外す`}
+                  data-tag-remove=${t}
+                  onClick=${(e) => {
+                    e.stopPropagation();
+                    onRemove(t);
+                  }}
+                >×</button>`
+              : null}</span
           >`,
       )}</span>`;
+
+/**
+ * タグの入力欄。表示中のノートで使われているタグを前方一致で候補に出し、↑↓ と Enter で選ぶ。
+ * Enter で追加して欄を空にし、続けて足せる。Esc で onClose（無ければ入力を消してフォーカスを外す）。
+ * 候補は actions.noteTags() で描画のたびに引く（一覧の行に候補の配列を props で渡さない）
+ */
+const TagInput = ({ task, actions, autoFocus = false, onClose }) => {
+  const [text, setText] = useState('');
+  const [hi, setHi] = useState(-1);
+  const [focused, setFocused] = useState(false);
+  const ref = useRef(null);
+  const sending = useRef(false);
+  // autoFocus は DOM に付いた時点で（effect を待たずに）フォーカスする。行が作り直されても入力を続けられるように
+  const attach = useCallback((el) => {
+    // 新しく作った部分木では、ref の時点でまだ DOM に入っていないことがあるので、そのときは描画の直後に回す
+    if (el && autoFocus && ref.current !== el) el.isConnected ? el.focus() : queueMicrotask(() => el.focus());
+    ref.current = el;
+  }, []);
+  const q = text.trim().replace(/^#/, '').toLowerCase();
+  const cands = focused
+    ? actions.noteTags().filter((t) => !task.tags.includes(t) && t.toLowerCase().startsWith(q)).slice(0, 8)
+    : [];
+  const cur = hi < cands.length ? hi : -1;
+  // ↑↓ で選んだ候補を見える位置へ
+  const listRef = useRef(null);
+  useEffect(() => {
+    if (cur >= 0) listRef.current?.children[cur]?.scrollIntoView({ block: 'nearest' });
+  }, [cur]);
+  const add = async (tag) => {
+    const v = tag.trim();
+    if (!v || sending.current) return;
+    sending.current = true;
+    try {
+      if (await actions.editTags(task, [v], [])) {
+        setText('');
+        setHi(-1);
+      }
+    } finally {
+      sending.current = false;
+    }
+  };
+  const onKeyDown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!cands.length) return;
+      const n = cands.length;
+      setHi(e.key === 'ArrowDown' ? (cur + 1) % n : cur <= 0 ? n - 1 : cur - 1);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      add(cur >= 0 ? cands[cur] : text);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (onClose) onClose();
+      else {
+        setText('');
+        setHi(-1);
+        ref.current?.blur();
+      }
+    }
+  };
+  return html`<span class="tag-input">
+    <input
+      type="text"
+      ref=${attach}
+      aria-label="タグを追加"
+      placeholder="#タグ（Enter で追加）"
+      autocomplete="off"
+      data-tag-input
+      value=${text}
+      onInput=${(e) => {
+        setText(e.currentTarget.value);
+        setHi(-1);
+      }}
+      onFocus=${() => setFocused(true)}
+      onBlur=${() => setFocused(false)}
+      onKeyDown=${onKeyDown}
+    />
+    ${cands.length
+      ? html`<ul class="tag-suggest" role="listbox" data-tag-suggest ref=${listRef} onMouseDown=${(e) => e.preventDefault()}>
+          ${cands.map(
+            (t, i) =>
+              html`<li
+                key=${t}
+                role="option"
+                aria-selected=${i === cur}
+                class=${i === cur ? 'active' : ''}
+                data-suggest=${t}
+                onMouseDown=${(e) => e.preventDefault()}
+                onClick=${(e) => {
+                  e.stopPropagation();
+                  add(t);
+                }}
+              >#${t}</li>`,
+          )}
+        </ul>`
+      : null}
+  </span>`;
+};
+
+/** 一覧の行に重ねるタグの入力欄。外側（＋ボタンを除く）を押すと閉じる */
+const TagPopover = ({ task, actions }) => {
+  const root = useRef(null);
+  useEffect(() => {
+    const onDown = (e) => {
+      if (!root.current?.parentElement?.contains(e.target)) actions.closeTags();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, []);
+  return html`<div class="tag-pop" ref=${root} data-tag-pop onClick=${(e) => e.stopPropagation()}>
+    <${TagInput} task=${task} actions=${actions} autoFocus=${true} onClose=${actions.closeTags} />
+  </div>`;
+};
 
 const renderMarkdown = (src) => {
   const text = src.replace(/^---\n[\s\S]*?\n---\n?/, '').replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) =>
@@ -175,8 +307,86 @@ class Pure extends Component {
   }
 }
 
+/**
+ * 行に重ねる期限の入力欄。Enter かフォーカスが外れたとき（作り直しで消えるときも）に、値が変わっていれば保存する。
+ * Esc は取り消し。空で確定したら期限を削除する。入力途中の日付（badInput）は保存しない。確定は 1 回だけ
+ */
+const DueInput = ({ task, actions, onDone }) => {
+  const ref = useRef(null);
+  const settled = useRef(false);
+  const latest = useRef(task);
+  latest.current = task;
+  // 消えるときは ref が先に外れることがあるので、最後に見た値を覚えておく。
+  // 比べる元は「入力欄に入った値」（ISO 形式でない期限は入力欄では空になるので、触らずに閉じても消さない）
+  const seen = useRef({ value: task.due ?? '', bad: false });
+  const base = useRef(task.due ?? '');
+  const read = () => {
+    const el = ref.current;
+    if (el) seen.current = { value: el.value, bad: !!el.validity?.badInput };
+    return seen.current;
+  };
+  const finish = (save) => {
+    if (settled.current) return;
+    settled.current = true;
+    const { value, bad } = read();
+    onDone();
+    if (!save || bad || value === base.current) return;
+    actions.setDue(latest.current, value || null);
+  };
+  // 値は DOM に付いた時点で 1 度だけ入れる（入力中に行が描き直されても、入力途中の値を書き戻さない）。
+  // effect は描画の後に回るので、それより先に Enter が来ても空の値と取り違えないよう ref のコールバックで入れる
+  const attach = useCallback((el) => {
+    if (el && ref.current !== el) {
+      el.value = latest.current.due ?? '';
+      base.current = el.value;
+      seen.current = { value: el.value, bad: false };
+      el.isConnected ? el.focus() : queueMicrotask(() => el.focus());
+    }
+    ref.current = el;
+  }, []);
+  useEffect(() => () => finish(true), []);
+  return html`<input
+    type="date"
+    class="due-input"
+    ref=${attach}
+    aria-label="期限（行）"
+    data-due-input
+    onClick=${(e) => e.stopPropagation()}
+    onInput=${read}
+    onKeyDown=${(e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(false);
+      }
+    }}
+    onBlur=${() => finish(true)}
+  />`;
+};
+
+/** 行の期限の欄。クリックでその場の入力欄を重ねて出す（行の選択にはしない）。期限の無い行はホバーで「期限＋」 */
+const DueCell = ({ task, actions }) => {
+  const [editing, setEditing] = useState(false);
+  const overdue = task.group === 'overdue' && !task.checked;
+  return html`<span
+    class=${`due${overdue ? ' overdue' : ''}${editing ? ' editing' : ''}`}
+    data-due
+    title="クリックで期限を変更"
+    onClick=${(e) => {
+      e.stopPropagation();
+      setEditing(true);
+    }}
+  >
+    ${task.due ?? html`<span class="due-add" aria-hidden="true">期限＋</span>`}
+    ${editing ? html`<${DueInput} task=${task} actions=${actions} onDone=${() => setEditing(false)} />` : null}
+  </span>`;
+};
+
 class TaskRow extends Pure {
-  render({ task, selected, hasContext, actions, movable = false, dragging = false }) {
+  render({ task, selected, hasContext, actions, movable = false, dragging = false, tagOpen = false }) {
     const unresolved = task.links.some((l) => !l.path);
     const linkClass = task.links.length === 0 ? 'off' : unresolved ? 'unresolved' : 'link';
     return html`<div
@@ -203,10 +413,24 @@ class TaskRow extends Pure {
         }}
       />
       <span class="body" title=${task.body}>${wikiText(stripTags(task.body))}</span>
-      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} />
+      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
       <span class=${`badge ${hasContext ? 'ctx' : 'off'}`} data-badge="ctx">文脈</span>
       <span class=${`badge ${linkClass}`} data-badge="link">${unresolved ? '未解決' : 'リンク'}</span>
-      <span class=${`due${task.group === 'overdue' && !task.checked ? ' overdue' : ''}`}>${task.due ?? ''}</span>
+      <span class=${`tag-add-wrap${tagOpen ? ' open' : ''}`}>
+        <button
+          type="button"
+          class="tag-add"
+          aria-label="タグを追加"
+          title="タグを追加"
+          data-tag-add
+          onClick=${(e) => {
+            e.stopPropagation();
+            actions.toggleTags(task);
+          }}
+        >＋</button>
+        ${tagOpen ? html`<${TagPopover} task=${task} actions=${actions} />` : null}
+      </span>
+      <${DueCell} task=${task} actions=${actions} />
     </div>`;
   }
 }
@@ -224,7 +448,7 @@ class OrphanRow extends Pure {
   }
 }
 
-const Group = ({ title, cls, tasks, state, selectedId, actions }) =>
+const Group = ({ title, cls, tasks, state, selectedId, tagLine, actions }) =>
   html`<section data-group=${cls}>
     <div class=${`group-title ${cls}`}><span>${title}</span><span>${tasks.length}</span></div>
     ${tasks.length === 0
@@ -236,6 +460,7 @@ const Group = ({ title, cls, tasks, state, selectedId, actions }) =>
           selected=${t.id === selectedId}
           hasContext=${!!(t.contextId && state.contexts[t.contextId])}
           actions=${actions}
+          tagOpen=${tagOpenFor(t, tagLine)}
         />`
       )}
   </section>`;
@@ -540,7 +765,7 @@ const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, mov
           />
           <button class="primary" type="button" onClick=${saveBody}>保存</button>
           <button type="button" onClick=${() => (setEditing(false), setBody(task.body))}>取消</button>`
-        : html`<span class="title-text" data-title>${task.body}</span>
+        : html`<span class="title-text" data-title title=${task.body}>${stripTags(task.body)}</span>
           <button type="button" onClick=${() => setEditing(true)}>編集</button>
           <button class="danger" type="button" onClick=${() => actions.remove(task)}>削除</button>`}
     </div>
@@ -549,7 +774,11 @@ const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, mov
       ${note.date} の ${task.line + 1} 行目${task.taskId ? ` / ID ${task.taskId}` : ''}${
         task.blockId ? ` / ^${task.blockId}` : ''
       }${task.duplicateId ? '（同じ ID の行が複数あります）' : ''}
-      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} />
+    </div>
+    <div class="tag-row" data-tag-row>
+      <span class="meta">タグ</span>
+      <${TagInput} task=${task} actions=${actions} />
+      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
     </div>
     <div class="move-row" data-move-row>
       <button type="button" disabled=${!movable || !canUp} onClick=${() => actions.move(task, 'up')}>上へ</button>
@@ -907,6 +1136,9 @@ const App = () => {
   }, []);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
+  // タグの入力欄（ポップオーバー）を開いている行 { line, raw }。タグを変えると行の id（キー）が変わって行が作り直されるので、
+  // id ではなく行番号と行の全文で持つ（外部の追加・削除で同じ行番号に別の行が来たら開かない）。書き込み後は新しい全文に付け替える
+  const [tagLine, setTagLine] = useState(null);
   // ドラッグ中のタスクの id（半透明にするだけ。挿入線は DOM を直接動かす）
   const [draggingId, setDraggingId] = useState(null);
   const noteListRef = useRef(null);
@@ -967,7 +1199,10 @@ const App = () => {
   // 子に渡すハンドラは 1 度だけ作る
   const actions = useMemo(() => {
     // onApplied は新しい state を入れるのと同じタイミングで呼ぶ（選択の付け替えで詳細が一瞬消えないように）
+    // 書き込み中の件数（同期で数える。setBusy は描画まで反映されないので、連打の判定には使えない）
+    let writing = 0;
     const run = async (fn, okText, onApplied) => {
+      writing++;
       setBusy(true);
       show('info', '書き込み中…');
       try {
@@ -982,8 +1217,15 @@ const App = () => {
         else show('error', e.message);
         return null;
       } finally {
+        writing--;
         setBusy(false);
       }
+    };
+    // 行の書き込み（完了・期限・タグ）は 1 件ずつ。書き込み中に古い行の全文で次を送ると 409 になるので受け付けない
+    const idle = () => {
+      if (writing === 0) return true;
+      show('info', '書き込み中です。終わってから操作してください', 2500);
+      return false;
     };
     const target = (task) => ({ date: stateRef.current.note.date, line: task.line, original: task.raw });
     const blockOf = (t) => ({ line: t.line, original: t.raw, children: t.children });
@@ -1049,6 +1291,7 @@ const App = () => {
       },
       selectOrphan: (id) => setSelected({ kind: 'orphan', id, line: -1, slot: ++slotRef.current }),
       toggle: (task) =>
+        idle() &&
         run(() => api.post('/api/task/toggle', { ...target(task), checked: !task.checked }), task.checked ? '未完了に戻しました' : '完了にしました'),
       remove: async (task) => {
         const extra = task.children.length ? `\n（サブ項目 ${task.children.length} 行も一緒に消えます）` : '';
@@ -1061,7 +1304,34 @@ const App = () => {
         );
         return !!next;
       },
-      setDue: (task, due) => run(() => api.post('/api/task/due', { ...target(task), due }), due ? '期限を設定しました' : '期限を削除しました'),
+      setDue: (task, due) => idle() && run(() => api.post('/api/task/due', { ...target(task), due }), due ? '期限を設定しました' : '期限を削除しました'),
+      // タグを足す・外す。タグは照合キーに入るので、その行と、同じキーの後ろの行の id が変わる。
+      // 行番号は変わらないので、選んでいる行は行番号で新しい id へ付け替える（slot は保つ）。開いている入力欄も新しい全文に付け替える
+      editTags: async (task, add, remove) => {
+        if (!idle()) return false;
+        const next = await run(
+          () => api.post('/api/task/tags', { ...target(task), add, remove }),
+          add.length ? 'タグを追加しました' : 'タグを外しました',
+          (n) => {
+            const byLine = (line) => n.tasks?.find((t) => t.line === line);
+            setSelected((s) => {
+              const moved = s?.kind === 'task' ? byLine(s.line) : null;
+              return moved && moved.id !== s.id ? { ...s, id: moved.id } : s;
+            });
+            const edited = byLine(task.line);
+            setTagLine((p) => (p && p.line === task.line && edited ? { line: edited.line, raw: edited.raw } : p));
+          },
+        );
+        return !!next;
+      },
+      /** 表示中のノートで使われているタグ（多い順、同数なら名前順） */
+      noteTags: () => {
+        const count = new Map();
+        for (const t of stateRef.current?.tasks ?? []) for (const x of t.tags) count.set(x, (count.get(x) ?? 0) + 1);
+        return [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a.localeCompare(b));
+      },
+      toggleTags: (task) => setTagLine((cur) => (tagOpenFor(task, cur) ? null : { line: task.line, raw: task.raw })),
+      closeTags: () => setTagLine(null),
       editBody: async (task, body) => {
         const next = await run(
           () => api.post('/api/task/body', { ...target(task), body }),
@@ -1291,6 +1561,7 @@ const App = () => {
                     actions=${actions}
                     movable=${movable}
                     dragging=${t.id === draggingId}
+                    tagOpen=${tagOpenFor(t, tagLine)}
                   />`
                 )}
             </section>`
@@ -1303,6 +1574,7 @@ const App = () => {
             tasks=${grouped[g.id]}
             state=${state ?? { contexts: {} }}
             selectedId=${selectedTask?.id}
+            tagLine=${tagLine}
             actions=${actions}
           />`
         )}
@@ -1315,6 +1587,7 @@ const App = () => {
               selected=${t.id === selectedTask?.id}
               hasContext=${!!(t.contextId && state.contexts[t.contextId])}
               actions=${actions}
+              tagOpen=${tagOpenFor(t, tagLine)}
             />`
           )}
         </details>`}
