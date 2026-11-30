@@ -856,6 +856,11 @@ const OrphanDetail = ({ orphan, context, tasks, actions }) => {
       </select>
       <button type="button" disabled=${!manual} onClick=${() => actions.rebind(orphan.id, manual)}>紐付ける</button>
     </div>
+    <h2>破棄</h2>
+    <div class="due-row">
+      <button class="danger" type="button" onClick=${() => actions.discard(orphan)}>破棄</button>
+      <span class="meta">Obsidian で消した Todo のコンテキストなど、もう要らないものを一覧から消します</span>
+    </div>
   </div>`;
 };
 
@@ -1436,6 +1441,11 @@ const App = () => {
           () => api.post('/api/context/log/delete', { id: context.id, logId: entry.id }),
           '作業ログを削除しました',
         );
+        return !!next;
+      },
+      discard: async (orphan) => {
+        if (!window.confirm(`このコンテキストを破棄しますか？\n一覧から消えます（ファイルは残り、同じ本文の Todo が戻れば再び紐付きます）\n\n${orphan.task}`)) return false;
+        const next = await run(() => api.post('/api/context/discard', { id: orphan.id }), '破棄しました', () => setSelected(null));
         return !!next;
       },
       rebind: async (id, taskId) => {

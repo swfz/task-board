@@ -393,6 +393,19 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
         }),
       );
     }
+    case '/api/context/discard': {
+      // 未紐付けのコンテキストを片付ける。ファイルは消さずに deleted にする（一覧に出さない。同じ本文の行が戻れば照合で active に戻る）
+      const id = str(body.id, 'id');
+      if (!ID_RE.test(id)) throw new HttpError(400, 'id が不正です');
+      return json(
+        await mutate(async () => {
+          if (!board.current()?.orphans.some((o) => o.id === id)) {
+            throw new ConflictError('未紐付けのコンテキストではありません。再読み込みしてください');
+          }
+          if (!(await store.update(id, { status: 'deleted' }, false))) throw new HttpError(404, 'コンテキストがありません');
+        }),
+      );
+    }
     case '/api/context/rebind': {
       const id = str(body.id, 'id');
       if (!ID_RE.test(id)) throw new HttpError(400, 'id が不正です');
