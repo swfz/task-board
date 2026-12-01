@@ -1,0 +1,10 @@
+// public/due.js の型（src/due.test.ts から読むため）
+export interface DueLabel {
+  date: string;
+  rel: string;
+  text: string;
+  title: string;
+}
+export declare const daysBetween: (from: string, to: string) => number;
+export declare const relativeDays: (n: number) => string;
+export declare const dueLabel: (due: string | null, today: string, checked: boolean) => DueLabel | null;

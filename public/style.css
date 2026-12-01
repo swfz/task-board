@@ -296,6 +296,11 @@ body.col-resizing * {
 }
 .list-panel {
   padding: 8px 0;
+  /* 行の期限の列を一覧の幅で切り替える（@container task-list）。containment で一覧が重なりの文脈になるので、
+     一覧からはみ出すタグ候補などが後ろの詳細ペインの下に潜らないよう、一覧を手前に置く */
+  container: task-list / inline-size;
+  position: relative;
+  z-index: 1;
 }
 .add-form {
   display: flex;
@@ -377,12 +382,50 @@ details.group[open] > summary .group-title > span:first-child::before {
   text-decoration: line-through;
   text-decoration-color: var(--border-strong);
 }
+/* 期限の列は固定幅（表記の長さ・日付の変化で本文やボタンの位置を動かさない）。
+   108px は 12px の tabular-nums で「12/05・あと365日」（太字込みで約 102px）が収まる幅。一覧の幅で 140px / 62px に切り替える（下の @container）。
+   年付き（2027/01/05・あと34日）など収まらないときは、日付の部分だけを縮めて省略し、残り日数は切らない */
 .row .due {
-  flex: 0 0 82px;
+  flex: 0 0 108px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-width: 0;
   font-size: 12px;
   color: var(--muted);
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+.row .due-date {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row .due-sep,
+.row .due-rel {
+  flex: 0 0 auto;
+}
+.row .due-rel {
+  font-weight: 600;
+}
+/* 一覧が広いとき（既定の幅で 1400px 前後の横長の画面、縦長のタブレットなど）は、年付きの最長の表記
+   「2027/01/05・あと365日」（太字込みで約 135px）まで収まる 140px にする */
+@container task-list (min-width: 600px) {
+  .row .due {
+    flex-basis: 140px;
+  }
+}
+/* 一覧が狭いとき（最小幅 360px・縦長のスマホ幅など）は日付を省き、残り日数だけにして列を細くする（完全な日付は title に出る）。
+   完了したタスク・日付として読めない期限は残り日数が無いので、日付をそのまま出す（収まらなければ省略） */
+@container task-list (max-width: 479px) {
+  .row .due {
+    flex-basis: 62px;
+  }
+  .row .due.has-rel .due-date,
+  .row .due.has-rel .due-sep {
+    display: none;
+  }
 }
 .row .due.overdue {
   color: var(--accent-text);
@@ -585,6 +628,36 @@ body.row-resizing * {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+/* 詳細の期限の横の残り日数。出ていないとき（期限なし・完了）も同じ幅の枠を取り、ボタンの位置を変えない */
+.due-rel-detail {
+  flex: 0 0 60px;
+  width: 60px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  height: 20px;
+  line-height: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.due-rel-detail.overdue {
+  color: var(--accent-text);
+}
+.due-rel-detail.soon {
+  color: var(--warn);
+}
+/* 横長では期限の行が折り返せる。詳細ペインが最小幅（360px）でも枠の分で「削除」が 2 行目に落ちないよう、
+   折り返しの判定に枠の幅を入れず（flex-basis 0）、空いている幅を 60px まで取る。幅は空き幅だけで決まり、中身では変わらない */
+@media (orientation: landscape) {
+  .due-rel-detail {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    max-width: 60px;
+  }
 }
 .meta {
   color: var(--muted);
@@ -1185,7 +1258,8 @@ body.row-dragging * {
   top: -3px;
   right: -4px;
   z-index: 6;
-  width: 140px;
+  /* 列の幅に収める（左右に 4px ずつ広げるだけ）。狭いときは列が入力欄より細いので、右端を揃えて左へ広げる */
+  width: calc(100% + 8px);
   height: 28px;
   padding: 0 6px;
   font-size: 12px;
@@ -1274,6 +1348,28 @@ body.row-dragging * {
     height: 160px;
   }
 }
+/* 縦長で幅 700px 未満（390px 幅など）は、期限の行に入力欄・残り日数・ボタン 2 つが 1 行に収まらない。
+   そこで残り日数は「期限」のラベルの下に絶対配置で重ね、ラベルの列を残り日数の枠の幅（56px。11px の太字で「337日超過」が収まる）に固定する。
+   ラベルは行の上半分、残り日数は下半分に置くので、行の高さ（30px）も、出ている・いないでほかの要素の位置も変わらない */
+@media (orientation: portrait) and (max-width: 699px) {
+  .tag-due {
+    position: relative;
+  }
+  .detail .tag-due > h2 {
+    width: 56px;
+    align-self: start;
+    line-height: 14px;
+  }
+  .tag-due .due-rel-detail {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 56px;
+    height: 15px;
+    line-height: 15px;
+    font-size: 11px;
+  }
+}
 @media (orientation: portrait) and (min-width: 700px) {
   .info-row {
     display: flex;
@@ -1299,5 +1395,11 @@ body.row-dragging * {
   }
   .tag-due .tag-row {
     grid-column: auto;
+  }
+}
+/* 一覧が狭いときの行の期限の入力欄（列が入力欄より細いので左へ広げる）。.row .due-input より後ろに置いて上書きする */
+@container task-list (max-width: 479px) {
+  .row .due-input {
+    width: 140px;
   }
 }
