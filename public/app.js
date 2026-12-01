@@ -78,6 +78,41 @@ const saveListWidth = (v) => {
   }
 };
 
+// 縦長の画面では上に一覧、下に詳細ペインを置く（CSS の @media (orientation: portrait) と同じ条件）。
+// 一覧の高さは、上下のペインに使える高さ（ヘッダ・padding・仕切りを除く）に対する比率で覚える。null は既定（一覧 1 : 詳細 1.1）。
+// 表示の丸め（一覧 120px 以上・詳細 160px 以上）は CSS の clamp() でするので、ウィンドウの高さが変わっても JS で測り直さない
+const PORTRAIT_MQ = '(orientation: portrait)';
+const LIST_H_KEY = 'taskBoard.listHeightRatio';
+const LIST_H_MIN = 120;
+const DETAIL_H_MIN = 160;
+const loadListRatio = () => {
+  try {
+    const v = Number(localStorage.getItem(LIST_H_KEY));
+    return Number.isFinite(v) && v > 0 && v < 1 ? v : null;
+  } catch {
+    return null;
+  }
+};
+const saveListRatio = (v) => {
+  try {
+    if (v === null) localStorage.removeItem(LIST_H_KEY);
+    else localStorage.setItem(LIST_H_KEY, v.toFixed(4));
+  } catch {
+    // 覚えられなくても高さは変える
+  }
+};
+const usePortrait = () => {
+  const [portrait, setPortrait] = useState(() => window.matchMedia(PORTRAIT_MQ).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(PORTRAIT_MQ);
+    const onChange = (e) => setPortrait(e.matches);
+    mq.addEventListener('change', onChange);
+    setPortrait(mq.matches);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return portrait;
+};
+
 class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -979,6 +1014,21 @@ const createRowDrag = ({ section, line, list, header, canStart, idsFor, setDragg
 
   const autoScroll = () => {
     if (!d?.active) return;
+    // 縦長の画面（上下に分割）では一覧ペインの中がスクロールするので、ペインの上下の端で一覧ペインをスクロールする
+    const box = list();
+    if (box && window.matchMedia(PORTRAIT_MQ).matches) {
+      const r = box.getBoundingClientRect();
+      let dy = 0;
+      if (d.y < r.top + SCROLL_EDGE) dy = -Math.ceil(((r.top + SCROLL_EDGE - d.y) / SCROLL_EDGE) * SCROLL_MAX);
+      else if (d.y > r.bottom - SCROLL_EDGE) dy = Math.ceil(((d.y - (r.bottom - SCROLL_EDGE)) / SCROLL_EDGE) * SCROLL_MAX);
+      if (dy) {
+        const before = box.scrollTop;
+        box.scrollTop += Math.max(-SCROLL_MAX, Math.min(SCROLL_MAX, dy));
+        if (box.scrollTop !== before) paint();
+      }
+      d.raf = requestAnimationFrame(autoScroll);
+      return;
+    }
     const top = header()?.getBoundingClientRect().bottom ?? 0;
     const bottom = window.innerHeight;
     let dy = 0;
@@ -1180,6 +1230,92 @@ const ColResizer = ({ width, bounds, listRef, onChange, onCommit }) => {
   ></div>`;
 };
 
+/**
+ * 縦長の画面での、一覧と詳細ペインの間の仕切り（横向き）。操作は ColResizer と同じで、↑↓ で高さを変える。
+ * 高さは比率で渡す（ratio は上下のペインに使える高さに対する一覧の高さ）。px との変換は操作の時点で .main を測って行う
+ */
+const paneSpan = (listEl) => {
+  const main = listEl?.parentElement;
+  const inner = Math.max(0, (main?.clientHeight ?? 0) - MAIN_PAD * 2 - GUTTER);
+  return { inner, min: LIST_H_MIN, max: Math.max(LIST_H_MIN, inner - DETAIL_H_MIN) };
+};
+const toRatio = (px, span) => (span.inner > 0 ? Math.min(Math.max(px, span.min), span.max) / span.inner : null);
+
+const RowResizer = ({ ratio, listRef, onChange, onCommit }) => {
+  // aria の値（一覧の高さ px と最小・最大）のためだけに、上下のペインに使える高さを測る。縦長では .main の高さは画面の高さで決まるので、
+  // 測り直すのはウィンドウの大きさが変わったときだけ（App は再描画しない）
+  const [inner, setInner] = useState(0);
+  useEffect(() => {
+    const main = listRef.current?.parentElement;
+    if (!main) return;
+    const measure = () => setInner(paneSpan(listRef.current).inner);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(main);
+    return () => ro.disconnect();
+  }, []);
+  const max = Math.max(LIST_H_MIN, inner - DETAIL_H_MIN);
+  const value = Math.round(Math.min(Math.max((ratio ?? 1 / 2.1) * inner, LIST_H_MIN), max));
+  const onPointerDown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    el.focus({ preventScroll: true });
+    const startY = e.clientY;
+    const span = paneSpan(listRef.current);
+    const startH = listRef.current?.getBoundingClientRect().height ?? 0;
+    const before = ratio;
+    let last;
+    document.body.classList.add('row-resizing');
+    const move = (ev) => {
+      last = toRatio(startH + ev.clientY - startY, span);
+      onChange(last);
+    };
+    const end = (ev) => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', end);
+      el.removeEventListener('pointercancel', end);
+      document.body.classList.remove('row-resizing');
+      if (ev.type === 'pointercancel') onChange(before);
+      else if (last !== undefined) onCommit(last);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  };
+  const onKeyDown = (e) => {
+    // Alt+↑↓ は選択中のタスクの移動に譲る
+    if (e.altKey) return;
+    const span = paneSpan(listRef.current);
+    const cur = listRef.current?.getBoundingClientRect().height ?? 0;
+    const step = e.shiftKey ? 64 : 16;
+    let next = null;
+    if (e.key === 'ArrowUp') next = cur - step;
+    else if (e.key === 'ArrowDown') next = cur + step;
+    else if (e.key === 'Home') next = span.min;
+    else if (e.key === 'End') next = span.max;
+    if (next === null) return;
+    e.preventDefault();
+    onCommit(toRatio(next, span));
+  };
+  return html`<div
+    class="row-resizer"
+    role="separator"
+    aria-orientation="horizontal"
+    aria-label="一覧の高さ（↑↓ で変更、ダブルクリックで既定の高さ）"
+    aria-valuenow=${value}
+    aria-valuemin=${LIST_H_MIN}
+    aria-valuemax=${Math.round(max)}
+    tabindex="0"
+    title="ドラッグで一覧の高さを変更（ダブルクリックで既定の高さ）"
+    data-row-resizer
+    onPointerDown=${onPointerDown}
+    onDblClick=${() => onCommit(null)}
+    onKeyDown=${onKeyDown}
+  ></div>`;
+};
+
 const App = () => {
   globalThis.__taskBoardRenders = (globalThis.__taskBoardRenders ?? 0) + 1;
   const [state, setState] = useState(null);
@@ -1212,6 +1348,12 @@ const App = () => {
   const commitListWidth = useCallback((w) => {
     listW.setStored(w);
     saveListWidth(w);
+  }, []);
+  const portrait = usePortrait();
+  const [listRatio, setListRatio] = useState(loadListRatio);
+  const commitListRatio = useCallback((r) => {
+    setListRatio(r);
+    saveListRatio(r);
   }, []);
   const dropLineRef = useRef(null);
   const listRef = useRef(null);
@@ -1657,8 +1799,42 @@ const App = () => {
     const el = detailRef.current;
     if (!selected || !el) return;
     el.scrollTop = 0;
-    if (!selected.noScroll && window.matchMedia('(max-width: 860px)').matches) el.scrollIntoView({ block: 'start' });
+    if (
+      !selected.noScroll &&
+      window.matchMedia('(max-width: 860px)').matches &&
+      !window.matchMedia(PORTRAIT_MQ).matches
+    ) el.scrollIntoView({ block: 'start' });
   }, [selected?.slot]);
+  // 一覧のスクロール位置を、縦横の切り替えで引き継ぐ（横長では window、縦長では一覧ペインがスクロールする）。
+  // 切り替えの直後はレイアウトが先に変わって位置が 0 に丸められるので、今の向きでスクロールする側の値だけを覚えておく
+  const listScrollRef = useRef(0);
+  useEffect(() => {
+    const el = listRef.current;
+    const mq = window.matchMedia(PORTRAIT_MQ);
+    const onWin = () => {
+      if (!mq.matches) listScrollRef.current = window.scrollY;
+    };
+    const onList = () => {
+      if (mq.matches) listScrollRef.current = el.scrollTop;
+    };
+    window.addEventListener('scroll', onWin, { passive: true });
+    el?.addEventListener('scroll', onList, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onWin);
+      el?.removeEventListener('scroll', onList);
+    };
+  }, []);
+  const firstOrientRef = useRef(true);
+  useEffect(() => {
+    if (firstOrientRef.current) {
+      firstOrientRef.current = false;
+      return;
+    }
+    const y = listScrollRef.current;
+    if (portrait) {
+      if (listRef.current) listRef.current.scrollTop = y;
+    } else window.scrollTo(0, y);
+  }, [portrait]);
   const keyRef = useRef(null);
   keyRef.current = { movable, task: selectedTask };
   // 選択中の行で Alt+↑ / Alt+↓。入力欄にフォーカスがあるときは何もしない
@@ -1719,7 +1895,10 @@ const App = () => {
     </header>
     <main
       class=${`main${listW.width !== null ? ' custom' : ''}`}
-      style=${listW.width !== null ? `--list-w: ${listW.width}px` : ''}
+      style=${[
+        listW.width !== null ? `--list-w: ${listW.width}px` : '',
+        listRatio !== null ? `--list-r: ${listRatio}` : '',
+      ].filter(Boolean).join('; ')}
       ref=${mainRef}
     >
       <div class="panel list-panel" data-list ref=${listRef}>
@@ -1801,13 +1980,20 @@ const App = () => {
             )}
         </section>
       </div>
-      <${ColResizer}
-        width=${listW.width}
-        bounds=${listW.bounds}
-        listRef=${listRef}
-        onChange=${listW.setStored}
-        onCommit=${commitListWidth}
-      />
+      ${portrait
+        ? html`<${RowResizer}
+          ratio=${listRatio}
+          listRef=${listRef}
+          onChange=${setListRatio}
+          onCommit=${commitListRatio}
+        />`
+        : html`<${ColResizer}
+          width=${listW.width}
+          bounds=${listW.bounds}
+          listRef=${listRef}
+          onChange=${listW.setStored}
+          onCommit=${commitListWidth}
+        />`}
       <div class="panel detail" data-detail-pane ref=${detailRef}>
         ${selectedTask && note
           ? html`<${TaskDetail}
