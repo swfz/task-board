@@ -550,6 +550,16 @@ body.row-resizing * {
 .detail h2:first-child {
   margin-top: 0;
 }
+/* 詳細ペインのまとまり（追加日と行の位置、タグと期限、「なし」の見出し）。横長ではラッパーの箱を作らず、中身を縦に並べる。
+   縦長では末尾の @media で横に並べる。「なし」の見出しはラッパーの先頭の子になるので、ほかの見出しと同じ余白に戻す */
+.info-row,
+.tag-due,
+.sec-none {
+  display: contents;
+}
+.detail .sec-none > h2:first-child {
+  margin-top: 18px;
+}
 .title-row {
   display: flex;
   align-items: center;
@@ -762,7 +772,7 @@ select {
   border-color: var(--accent);
 }
 
-/* 詳細ペイン: 追加日・並べ替え・作業ログの入力は高さ固定の 1 行 */
+/* 詳細ペイン: 追加日・作業ログの入力は高さ固定の 1 行 */
 .added-date {
   display: flex;
   align-items: center;
@@ -775,19 +785,6 @@ select {
   color: var(--link);
 }
 .added-date strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.move-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  margin-top: 6px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.move-row .meta {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1219,4 +1216,88 @@ body.row-dragging * {
   color: var(--danger);
   border-color: var(--danger);
   background: var(--danger-weak);
+}
+
+/* 縦長の画面の詳細ペイン。下側で高さが限られるので、スクロールせずに見える情報を増やす。横長の見た目は変えない。
+   - 見出しの上下の余白を詰める
+   - 「タグ」と「期限」を 1 つのまとまりにし、期限の見出しは「タグ」と同じ小さなラベルにする。幅 700px 以上では 1 行に並べ、
+     それより狭いと 2 行（タグ / 期限）。何行になるかは幅だけで決め、タグの数では変えない
+   - 幅 700px 以上では、行の位置・ID のメタ情報を追加日の行の右に寄せる（追加日の読み込みで右の位置は動かない）
+   - 「サブ項目」「リンク先ノート」が無いときは、見出しの横に「なし」を出す
+   - 時系列・リンク先ノート・コンテキストの枠は、高さを固定したまま低くする（後から届くデータで周りを動かさない） */
+@media (orientation: portrait) {
+  .detail h2 {
+    margin: 10px 0 4px;
+  }
+  .tag-due {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 4px;
+    margin-top: 4px;
+  }
+  .tag-due .tag-row {
+    grid-column: 1 / -1;
+    margin-top: 0;
+  }
+  /* 狭い幅でタグのチップに押されて「タグ」のラベルが縦に折れないようにする */
+  .tag-due .tag-row > .meta {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .detail .tag-due > h2 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .tag-due .due-row {
+    flex-wrap: nowrap;
+    height: 30px;
+  }
+  .sec-none {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .detail .sec-none > h2:first-child {
+    margin: 0;
+  }
+  .timeline {
+    height: 140px;
+  }
+  .link-note .markdown {
+    height: 140px;
+  }
+  .ctx-area {
+    height: 160px;
+  }
+}
+@media (orientation: portrait) and (min-width: 700px) {
+  .info-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 28px;
+    min-width: 0;
+  }
+  .info-row .added-date {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .info-row [data-line-meta] {
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tag-due {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: 12px;
+  }
+  .tag-due .tag-row {
+    grid-column: auto;
+  }
 }
