@@ -387,6 +387,9 @@ details.group[open] > summary .group-title > span:first-child::before {
 .row .due.overdue {
   color: var(--accent-text);
 }
+.row .due.soon {
+  color: var(--warn);
+}
 .badge {
   flex: 0 0 auto;
   display: inline-block;
