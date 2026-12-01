@@ -132,6 +132,21 @@ const contextFor = async (body: Record<string, unknown>, initialBody = '', taskI
   return exists ? exists.id : (await store.create(key, initialBody, [], taskId)).id;
 };
 
+/**
+ * 削除した行に紐付いていたコンテキスト（deleted にするもの）。画面の状態（board.current()）が date のノートのときだけ引く。
+ * 日付をまたいだ直後など、別のノートを表示中なら追従させない（key での引き当てもしない。別のノートの行のコンテキストを消さないため）
+ */
+const contextToDelete = (
+  date: string,
+  line: number,
+  original: string,
+  contexts: { id: string; task: string }[],
+): string | null => {
+  const cur = board.current();
+  if (cur?.note?.date !== date) return null;
+  return contextToFollow(cur.tasks, line, original, contexts, normalizeKey(original));
+};
+
 /** 行の ID を、コンテキストに記録してよい ID として返す（今の一覧でその ID の先頭行のときだけ。重複 ID の 2 行目は null） */
 const recordableLineId = (t: LineTarget | null): string | null => {
   const id = t ? taskIdOf(t.original) : null;
@@ -294,17 +309,34 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       }
       return json(
         await mutate(async () => {
-          // 消す前に、この行に紐付いていたコンテキストを画面の状態から引く
-          const linkedId = contextToFollow(
-            board.current()?.tasks,
-            t.line,
-            t.original,
-            await store.list(),
-            normalizeKey(t.original),
-          );
+          // 消す前に、この行に紐付いていたコンテキストを画面の状態から引く（表示中のノートが違えば引かない）
+          const linkedId = contextToDelete(t.date, t.line, t.original, await store.list());
           await vault.deleteTask(t.date, t.line, t.original, children);
           // コンテキストのファイルは消さず、未紐付けに出さないよう deleted にする（同じ本文の行が残っていれば照合で active に戻る）
           if (linkedId) await store.update(linkedId, { status: 'deleted' }, false);
+        }),
+      );
+    }
+    case '/api/task/delete-many': {
+      // 複数選択したタスクをまとめて消す。blocks は消すブロックだけ（画面で見た行番号・全文・サブ項目）
+      const date = str(body.date, 'date');
+      if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
+      if (!Array.isArray(body.blocks)) throw new HttpError(400, 'blocks がありません');
+      const blocks = body.blocks.map((b, i) => blockRef(b, `blocks[${i}]`));
+      // 空・重複・ノートのブロック数より多い指定は vault 側で 400。ここでは表示中の全タスク数を上限にする（キューに入る前に弾く）
+      if (blocks.length > (board.current()?.tasks.length ?? 0)) throw new HttpError(400, '消すタスクが多すぎます');
+      return json(
+        await mutate(async () => {
+          // 消す前に、各行に紐付いていたコンテキストを画面の状態から引く（同じコンテキストは 1 回だけ。表示中のノートが違えば引かない）
+          const contexts = await store.list();
+          const linked = new Set<string>();
+          for (const b of blocks) {
+            const id = contextToDelete(date, b.line, b.original, contexts);
+            if (id) linked.add(id);
+          }
+          await vault.deleteTasks(date, blocks);
+          // 単体の削除と同じく、ファイルは消さずに deleted にする（ノートの書き込みが成功した後だけ）
+          for (const id of linked) await store.update(id, { status: 'deleted' }, false);
         }),
       );
     }

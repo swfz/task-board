@@ -920,10 +920,14 @@ body.row-dragging * {
 .id-warn.show {
   visibility: visible;
 }
-/* 複数選択の「N 件選択中」と「解除」。幅を固定した枠を常に取り、visibility だけで出し入れする（警告の幅も行の高さも変えない） */
+/* 複数選択の「N 件選択中」と「削除」「解除」。幅を固定した枠を常に取り、visibility だけで出し入れする（警告の幅も行の高さも変えない）。
+   幅は 3 桁の件数（「100 件選択中」）とボタン 2 つが収まる値。一覧が狭いとき（スマホ幅・一覧の最小幅）は枠ごと縮み、
+   件数の文字が先に欠ける（ボタンは残る）。縮み方は一覧の幅だけで決まり、選択の有無では変わらない */
 .pick-bar {
-  flex: 0 0 150px;
-  width: 150px;
+  flex: 0 1 180px;
+  width: 180px;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -937,7 +941,13 @@ body.row-dragging * {
 .pick-bar.show {
   visibility: visible;
 }
+.pick-bar [data-pick-count] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .id-bar .pick-bar button {
+  flex: 0 0 auto;
   height: 24px;
   line-height: 22px;
   padding: 0 8px;
@@ -1115,4 +1125,28 @@ body.row-dragging * {
   text-align: left;
   border-color: var(--accent);
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+}
+
+/* 行の削除ボタン（×）。行の右端（期限の列の外側）に枠（22px）を常に確保し、ホバー中だけ見せる。
+   出し入れは visibility だけなので、行の高さ・期限やタグの位置は変わらない（タグの「＋」と同じ方式） */
+.row .row-del-wrap {
+  flex: 0 0 22px;
+  height: 22px;
+}
+.row .row-del {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  line-height: 20px;
+  font-size: 14px;
+  color: var(--muted);
+  visibility: hidden;
+}
+.row:hover .row-del {
+  visibility: visible;
+}
+.row .row-del:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-weak);
 }

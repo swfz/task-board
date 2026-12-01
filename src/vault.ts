@@ -248,6 +248,31 @@ export class Vault {
   }
 
   /**
+   * 画面で選んだ複数のタスクを、サブ項目ごと 1 回の書き込みで消す（バックアップも 1 回）。
+   * blocks は消すブロックだけ（画面で見た行番号・全文・空行を除いたサブ項目）。空・行番号の重複・
+   * ノートの `## Todo` のブロック数より多い指定は InvalidInputError。書く直前に読み直し、各ブロックが `## Todo` の
+   * タスク行で、全文とサブ項目まで一致しなければ（1 つでも）ConflictError にして何も書かない。
+   * 行番号は後ろのブロックから消す（前のブロックの行番号がずれない）。間の空行・地の文・小見出しは残す
+   */
+  async deleteTasks(date: string, blocks: BlockRef[]): Promise<void> {
+    if (blocks.length === 0) throw new InvalidInputError('消すタスクがありません');
+    const lineSet = new Set(blocks.map((b) => b.line));
+    if (lineSet.size !== blocks.length) throw new InvalidInputError('同じタスクが重複しています');
+    const path = this.notePath(date);
+    const content = await readFile(path, 'utf8');
+    const doc = parseLines(content);
+    const { lines } = doc;
+    const taskLines = new Set(todoBlocks(lines).map((b) => b.line));
+    if (blocks.length > taskLines.size) throw new InvalidInputError('消すタスクが多すぎます');
+    if (blocks.some((b) => !taskLines.has(b.line) || !sameBlock(lines, b))) {
+      throw new ConflictError('ノートが外部で変更されています。再読み込みしてください');
+    }
+    const spans = blocks.map((b) => blockSpan(lines, b.line)).sort((a, b) => b[0] - a[0]);
+    const next = spans.reduce((d, [start, end]) => deleteLines(d, start, end), doc);
+    await this.writeIfChanged(date, path, content, next);
+  }
+
+  /**
    * タスクのブロック（タスク行とサブ項目）を、todoBlocks 上で隣のブロックと入れ替える。
    * 動かすタスクと隣のタスクの両方が、画面で見た内容（行・サブ項目）と一致し、隣り合っていなければ ConflictError。
    * 入れ替えるのは 2 つのブロックの中身だけで、間の空行・地の文・小見出しなどは元の位置に残す（reorderLines と同じ書き換え）
