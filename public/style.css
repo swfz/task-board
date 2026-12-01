@@ -805,6 +805,23 @@ body.row-dragging * {
 .drop-line.show {
   visibility: visible;
 }
+/* 2 件以上を動かすときの件数。挿入線の中央に重ねる（挿入線と一緒に transform で動くので、ほかの要素は動かない）。
+   右端・左端だと、先頭の行の前に落とすときに「ノート順」の見出しの件数・見出しの文字に重なるので、どちらも無い中央に置く */
+.drop-line[data-count]:not([data-count=''])::after {
+  content: attr(data-count);
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  top: -9px;
+  height: 18px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 11px;
+  color: #fff;
+  background: var(--accent);
+}
 
 /* 一覧の上の ID の行（「ID を振る」と重複 ID の警告）。高さ固定で、警告は visibility だけで出し入れする */
 .id-bar {
@@ -838,6 +855,28 @@ body.row-dragging * {
 }
 .id-warn.show {
   visibility: visible;
+}
+/* 複数選択の「N 件選択中」と「解除」。幅を固定した枠を常に取り、visibility だけで出し入れする（警告の幅も行の高さも変えない） */
+.pick-bar {
+  flex: 0 0 150px;
+  width: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 26px;
+  font-size: 12px;
+  color: var(--accent);
+  white-space: nowrap;
+  visibility: hidden;
+}
+.pick-bar.show {
+  visibility: visible;
+}
+.id-bar .pick-bar button {
+  height: 24px;
+  line-height: 22px;
+  padding: 0 8px;
 }
 
 /* タグの付け外し（一覧の行・詳細ペイン）。出し入れする要素はすべて重ねるか、枠を常に確保して周りを動かさない */

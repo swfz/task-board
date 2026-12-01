@@ -43,6 +43,7 @@ const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 const STATIC: Record<string, string> = {
   '/': 'index.html',
   '/app.js': 'app.js',
+  '/order.js': 'order.js',
   '/style.css': 'style.css',
   '/favicon.svg': 'favicon.svg',
 };

@@ -15,6 +15,15 @@ import {
 } from 'https://unpkg.com/htm@3.1.1/preact/standalone.module.js';
 import { marked } from 'https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.esm.js';
 import DOMPurify from 'https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.es.mjs';
+import {
+  isIdentity,
+  moveBlocksBefore,
+  pickedAfterRemove,
+  pickEntry,
+  rangeIds,
+  resolvePicked,
+  stepBlocks,
+} from './order.js';
 
 const POLL_MS = 2000;
 const GROUPS = [
@@ -126,6 +135,9 @@ const tagHue = (tag) => {
 /** その行でタグの入力欄を開いているか（行番号と行の全文が一致するときだけ） */
 const tagOpenFor = (t, p) => !!p && p.line === t.line && p.raw === t.raw;
 
+/** Ctrl（Mac は ⌘）・Shift 付きのクリックか。行の中の部品（タグ・期限・チェックボックスなど）は、これなら自分の動作をせず行の選択に回す */
+const withModifier = (e) => e.ctrlKey || e.metaKey || e.shiftKey;
+
 const TagChips = ({ tags, onPick, onRemove }) =>
   tags.length === 0
     ? null
@@ -138,6 +150,7 @@ const TagChips = ({ tags, onPick, onRemove }) =>
             title=${`#${t} で絞り込む`}
             data-tag=${t}
             onClick=${(e) => {
+              if (withModifier(e)) return;
               e.stopPropagation();
               onPick?.(t);
             }}
@@ -149,6 +162,7 @@ const TagChips = ({ tags, onPick, onRemove }) =>
                   title=${`#${t} を外す`}
                   data-tag-remove=${t}
                   onClick=${(e) => {
+                    if (withModifier(e)) return;
                     e.stopPropagation();
                     onRemove(t);
                   }}
@@ -387,6 +401,8 @@ const DueCell = ({ task, actions }) => {
     data-due
     title="クリックで期限を変更"
     onClick=${(e) => {
+      // 修飾キー付きなら行の選択に回す。ただし編集中の入力欄の中のクリックは従来どおり行に伝えない
+      if (withModifier(e) && !editing) return;
       e.stopPropagation();
       setEditing(true);
     }}
@@ -403,7 +419,11 @@ class TaskRow extends Pure {
     return html`<div
       class=${`row${selected ? ' selected' : ''}${task.checked ? ' done' : ''}${dragging ? ' dragging' : ''}`}
       data-task-id=${task.id}
-      onClick=${() => actions.select(task.id)}
+      onMouseDown=${(e) => {
+        // Shift+クリックで本文の文字が範囲選択されないようにする（行の中で開いたタグ・期限の入力欄は除く）
+        if (e.shiftKey && !e.target.closest?.('input, textarea')) e.preventDefault();
+      }}
+      onClick=${(e) => actions.select(task.id, e)}
     >
       <span
         class=${`grip${movable ? '' : ' off'}`}
@@ -418,9 +438,16 @@ class TaskRow extends Pure {
         checked=${task.checked}
         aria-label="完了"
         onClick=${(e) => {
-          e.stopPropagation();
           e.preventDefault();
+          // 修飾キー付きなら完了を切り替えず、行の選択に回す。フォーカスを残すと Esc・Alt+↑↓ が入力欄扱いで効かないので外す
+          if (withModifier(e)) {
+            e.currentTarget.blur();
+            return;
+          }
+          e.stopPropagation();
           actions.toggle(task);
+          // フォーカスを残すと Esc・Alt+↑↓ が入力欄扱いで効かないので外す
+          e.currentTarget.blur();
         }}
       />
       <span class="body" title=${task.body}>${wikiText(stripTags(task.body))}</span>
@@ -435,6 +462,7 @@ class TaskRow extends Pure {
           title="タグを追加"
           data-tag-add
           onClick=${(e) => {
+            if (withModifier(e)) return;
             e.stopPropagation();
             actions.toggleTags(task);
           }}
@@ -459,7 +487,7 @@ class OrphanRow extends Pure {
   }
 }
 
-const Group = ({ title, cls, tasks, state, selectedId, tagLine, actions }) =>
+const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions }) =>
   html`<section data-group=${cls}>
     <div class=${`group-title ${cls}`}><span>${title}</span><span>${tasks.length}</span></div>
     ${tasks.length === 0
@@ -468,7 +496,7 @@ const Group = ({ title, cls, tasks, state, selectedId, tagLine, actions }) =>
         html`<${TaskRow}
           key=${t.id}
           task=${t}
-          selected=${t.id === selectedId}
+          selected=${pickedSet.has(t.id)}
           hasContext=${!!(t.contextId && state.contexts[t.contextId])}
           actions=${actions}
           tagOpen=${tagOpenFor(t, tagLine)}
@@ -740,7 +768,7 @@ const Timeline = ({ history, error, log, onRemove }) => {
   </div>`;
 };
 
-const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, movable, actions }) => {
+const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, pickCount, movable, actions }) => {
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(task.body);
   const [due, setDue] = useState(task.due ?? '');
@@ -795,8 +823,18 @@ const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, mov
       <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
     </div>
     <div class="move-row" data-move-row>
-      <button type="button" disabled=${!movable || !canUp} onClick=${() => actions.move(task, 'up')}>上へ</button>
-      <button type="button" disabled=${!movable || !canDown} onClick=${() => actions.move(task, 'down')}>下へ</button>
+      <button
+        type="button"
+        disabled=${!movable || !canUp}
+        title=${pickCount > 1 ? `選択中の ${pickCount} 件を上へ` : ''}
+        onClick=${() => actions.moveSel(task, 'up')}
+      >上へ</button>
+      <button
+        type="button"
+        disabled=${!movable || !canDown}
+        title=${pickCount > 1 ? `選択中の ${pickCount} 件を下へ` : ''}
+        onClick=${() => actions.moveSel(task, 'down')}
+      >下へ</button>
       <span class="meta">${movable ? '行の ⋮⋮ をドラッグ、Alt+↑ / Alt+↓ でも動かせます' : '並べ替えはノート順の表示で、検索が空のときだけ使えます'}</span>
     </div>
 
@@ -893,21 +931,14 @@ const DRAG_THRESHOLD = 4;
 const SCROLL_EDGE = 48;
 const SCROLL_MAX = 20;
 
-/** from 番目を before 番目の前（null なら末尾）へ動かしたときの並び。order[k] は新しい k 番目に置く元の添字 */
-const moveOrder = (n, from, before) => {
-  const rest = [...Array(n).keys()].filter((i) => i !== from);
-  const at = before === null ? rest.length : rest.indexOf(before);
-  rest.splice(at, 0, from);
-  return rest;
-};
-
 /**
  * ハンドルの pointerdown から始まるドラッグの制御。
+ * - 動かすのは idsFor(task) の行（複数選択中にその中の行を掴めば選択中の全行、そうでなければ掴んだ 1 行）。掴んだ時点で決める
  * - 落とす先は「この行（data-task-id）の前」か末尾（null）。添字ではなく id で持ち、落とした時点の一覧で引き直す
  * - 一覧（list）の外で離す・Esc・pointercancel は取り消し
  * - ヘッダの下端と画面の下端に近づいたら window をスクロールし、最後の座標から落とす先を計算し直す
  */
-const createRowDrag = ({ section, line, list, header, canStart, setDragging, onDrop }) => {
+const createRowDrag = ({ section, line, list, header, canStart, idsFor, setDragging, onDrop }) => {
   let d = null;
   const rows = () => [...(section()?.querySelectorAll(':scope > .row[data-task-id]') ?? [])];
 
@@ -915,17 +946,16 @@ const createRowDrag = ({ section, line, list, header, canStart, setDragging, onD
     const rs = rows();
     if (rs.length === 0) return null;
     const base = section().getBoundingClientRect().top;
+    // 並びが変わらない位置か（塊の前・直後など）。一覧の行の並びから、落としたときの order を求めて確かめる
+    const ids = rs.map((x) => x.dataset.taskId);
+    const picked = d.ids.map((id) => ids.indexOf(id)).filter((i) => i >= 0);
+    const noop = (before) => isIdentity(moveBlocksBefore(ids.length, picked, before));
     for (let i = 0; i < rs.length; i++) {
       const r = rs[i].getBoundingClientRect();
-      if (d.y < r.top + r.height / 2) {
-        // 自分の前・自分の直後の前に落としても並びは変わらない
-        const noop = rs[i].dataset.taskId === d.id || rs[i - 1]?.dataset.taskId === d.id;
-        return { beforeId: rs[i].dataset.taskId, top: r.top - base, noop };
-      }
+      if (d.y < r.top + r.height / 2) return { beforeId: ids[i], top: r.top - base, noop: noop(i) };
     }
-    const last = rs[rs.length - 1];
-    const r = last.getBoundingClientRect();
-    return { beforeId: null, top: r.bottom - base, noop: last.dataset.taskId === d.id };
+    const r = rs[rs.length - 1].getBoundingClientRect();
+    return { beforeId: null, top: r.bottom - base, noop: noop(null) };
   };
 
   const insideList = () => {
@@ -976,10 +1006,12 @@ const createRowDrag = ({ section, line, list, header, canStart, setDragging, onD
     } catch {
       // 既に外れている
     }
-    line()?.classList.remove('show');
+    const el = line();
+    el?.classList.remove('show');
+    if (el) el.dataset.count = '';
     document.body.classList.remove('row-dragging');
     if (cur.active) setDragging(null);
-    if (drop && cur.active && cur.target && !cur.target.noop) onDrop(cur.id, cur.target.beforeId);
+    if (drop && cur.active && cur.target && !cur.target.noop) onDrop(cur.ids, cur.target.beforeId);
   };
 
   const onMove = (e) => {
@@ -990,7 +1022,10 @@ const createRowDrag = ({ section, line, list, header, canStart, setDragging, onD
       if (Math.hypot(d.x - d.x0, d.y - d.y0) < DRAG_THRESHOLD) return;
       d.active = true;
       document.body.classList.add('row-dragging');
-      setDragging(d.id);
+      // 2 件以上を動かすときは、挿入線の端に件数を出す（::after で重ねるので、ほかの要素は動かない）
+      const el = line();
+      if (el) el.dataset.count = d.ids.length > 1 ? `${d.ids.length} 件` : '';
+      setDragging(d.ids);
       d.raf = requestAnimationFrame(autoScroll);
     }
     e.preventDefault();
@@ -1025,7 +1060,7 @@ const createRowDrag = ({ section, line, list, header, canStart, setDragging, onD
     } catch {
       // capture できなくても window で拾える
     }
-    d = { id: task.id, pointerId: e.pointerId, handle, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, active: false, target: null, raf: 0 };
+    d = { ids: idsFor(task), pointerId: e.pointerId, handle, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, active: false, target: null, raf: 0 };
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
@@ -1034,10 +1069,10 @@ const createRowDrag = ({ section, line, list, header, canStart, setDragging, onD
 };
 
 /**
- * 一覧の上の ID の行。「ID を振る（N 件）」ボタンと、同じ ID が複数行にあるときの警告。
- * 高さは常に固定で、警告は visibility だけで出し入れする（周りの要素を動かさない）
+ * 一覧の上の ID の行。「ID を振る（N 件）」ボタンと、同じ ID が複数行にあるときの警告、複数選択の「N 件選択中」と「解除」。
+ * 高さは常に固定で、警告と複数選択の表示は visibility だけで出し入れする（枠の幅は常に取り、周りの要素を動かさない）
  */
-const IdBar = ({ missing, duplicateIds, disabled, onAssign }) => {
+const IdBar = ({ missing, duplicateIds, disabled, onAssign, pickCount, onClearPick }) => {
   const dup = duplicateIds ?? [];
   const warn = dup.length
     ? `同じ ID の行が複数あります（先頭の行だけを紐付けます）: ${dup.join(', ')}`
@@ -1051,6 +1086,10 @@ const IdBar = ({ missing, duplicateIds, disabled, onAssign }) => {
       onClick=${onAssign}
     >ID を振る（${missing ?? 0} 件）</button>
     <span class=${`id-warn${dup.length ? ' show' : ''}`} data-dup-warning title=${warn} role="status">${warn}</span>
+    <span class=${`pick-bar${pickCount > 1 ? ' show' : ''}`} data-pick-bar role="status">
+      <span data-pick-count>${pickCount > 1 ? `${pickCount} 件選択中` : ''}</span>
+      <button type="button" data-pick-clear tabindex=${pickCount > 1 ? 0 : -1} title="複数選択を解除（Esc）" onClick=${onClearPick}>解除</button>
+    </span>
   </div>`;
 };
 
@@ -1147,6 +1186,13 @@ const App = () => {
   // { kind: 'task' | 'orphan', id, line, slot }。slot はユーザーが行を選び直したときだけ変わる（詳細ペインの key）
   const [selected, setSelected] = useState(null);
   const slotRef = useRef(0);
+  // 複数選択しているタスクの { id, line, raw }（2 件以上のときだけ使う。1 件以下なら [] にし、選択は selected だけで表す）。
+  // 同じ本文の行どうしでは id が並びでずれるので、id だけでなく行番号と全文も持ち、一覧が変わるたびに引き直す（resolvePicked）。
+  // 詳細ペインに出すのは selected（最後にクリックした行）。anchorRef は Shift+クリックの範囲の起点
+  const [picked, setPicked] = useState([]);
+  const anchorRef = useRef(null);
+  // actions から今の選択と表示順を読むための ref（actions は 1 度だけ作るので、render の値を直接は読めない）
+  const selRef = useRef({ picked: [], visible: [], primaryId: null });
   const [query, setQuery] = useState('');
   const [view, setViewState] = useState(loadView);
   const setView = useCallback((v) => {
@@ -1158,8 +1204,8 @@ const App = () => {
   // タグの入力欄（ポップオーバー）を開いている行 { line, raw }。タグを変えると行の id（キー）が変わって行が作り直されるので、
   // id ではなく行番号と行の全文で持つ（外部の追加・削除で同じ行番号に別の行が来たら開かない）。書き込み後は新しい全文に付け替える
   const [tagLine, setTagLine] = useState(null);
-  // ドラッグ中のタスクの id（半透明にするだけ。挿入線は DOM を直接動かす）
-  const [draggingId, setDraggingId] = useState(null);
+  // ドラッグ中のタスクの id の配列（半透明にするだけ。挿入線は DOM を直接動かす）
+  const [draggingIds, setDraggingIds] = useState(null);
   const noteListRef = useRef(null);
   const mainRef = useRef(null);
   const listW = useListWidth(mainRef);
@@ -1249,40 +1295,48 @@ const App = () => {
     const target = (task) => ({ date: stateRef.current.note.date, line: task.line, original: task.raw });
     const blockOf = (t) => ({ line: t.line, original: t.raw, children: t.children });
     let moving = false;
-    const reorder = async (id, beforeId) => {
-      const s = stateRef.current;
-      if (!s?.note) return false;
-      if (moving) {
-        show('error', 'ほかの並べ替えを書き込み中のため、取り消しました', 4000);
-        return false;
-      }
-      const from = s.tasks.findIndex((t) => t.id === id);
-      const before = beforeId === null ? null : s.tasks.findIndex((t) => t.id === beforeId);
-      if (from < 0 || before === -1) {
-        show('error', '一覧が更新されたため、並べ替えを取り消しました', 4000);
-        return false;
-      }
-      const order = moveOrder(s.tasks.length, from, before);
-      if (order.every((v, i) => v === i)) return false;
-      const task = s.tasks[from];
-      const at = order.indexOf(from);
+    const sameBlock = (a, b) => a.raw === b.raw && a.children.join('\n') === b.children.join('\n');
+    /**
+     * idx（s.tasks の添字）のブロックを order の並びにして 1 回の reorder で書く。並びが変わらなければ送らない。
+     * 同じ本文の行どうしでは並びで id が変わるので、動かしたタスクは新しい並びでの位置から引き、本文とサブ項目で確かめる
+     */
+    const applyOrder = async (s, idx, order) => {
+      if (isIdentity(order)) return false;
+      const tasks = idx.map((i) => s.tasks[i]);
+      const at = idx.map((i) => order.indexOf(i));
+      const multi = tasks.length > 1;
       moving = true;
       try {
         const next = await run(
           () => api.post('/api/task/reorder', { date: s.note.date, blocks: s.tasks.map(blockOf), order }),
           null,
           (n) => {
-            // 同じ本文の行どうしでは並びで id が変わるので、新しい並びでの位置から引き、本文とサブ項目で確かめる
-            const cand = n.tasks?.[at];
-            const moved =
-              cand && cand.raw === task.raw && cand.children.join('\n') === task.children.join('\n') ? cand : null;
-            if (!moved) return;
-            // 落としたタスクを選ぶ。すでに選んでいたなら詳細ペインは作り直さない（slot を保つ）
+            const moved = new Map();
+            tasks.forEach((t, k) => {
+              const cand = n.tasks?.[at[k]];
+              if (cand && sameBlock(cand, t)) moved.set(t.id, cand);
+            });
+            if (multi) {
+              // 複数選択はそのまま、新しい id・行番号へ付け替える。詳細ペインの行も付け替える（slot は保つ）
+              const es = tasks.map((t) => moved.get(t.id)).filter(Boolean).map(pickEntry);
+              setPicked(es.length > 1 ? es : []);
+              setSelected((sel) => {
+                const m = sel?.kind === 'task' ? moved.get(sel.id) : null;
+                return m ? { ...sel, id: m.id, line: m.line } : sel;
+              });
+              return;
+            }
+            const task = tasks[0];
+            const m = moved.get(task.id);
+            if (!m) return;
+            // 落としたタスクだけを選ぶ（複数選択は解除）。すでに選んでいたなら詳細ペインは作り直さない（slot を保つ）
+            setPicked([]);
+            anchorRef.current = m.id;
             setSelected((sel) =>
               sel?.kind === 'task' && sel.id === task.id
-                ? { ...sel, id: moved.id, line: moved.line }
+                ? { ...sel, id: m.id, line: m.line }
                 : // 1 カラムでも詳細ペインへスクロールしない（続けて並べ替えられるよう、一覧に留まる）
-                  { kind: 'task', id: moved.id, line: moved.line, slot: ++slotRef.current, noScroll: true }
+                  { kind: 'task', id: m.id, line: m.line, slot: ++slotRef.current, noScroll: true }
             );
           },
         );
@@ -1291,24 +1345,100 @@ const App = () => {
         moving = false;
       }
     };
+    /** ids のタスクを、元の相対順のまま 1 塊にして beforeId の行の前（null なら末尾）へ動かす（ドラッグ） */
+    const reorder = async (ids, beforeId) => {
+      const s = stateRef.current;
+      if (!s?.note) return false;
+      if (moving) {
+        show('error', 'ほかの並べ替えを書き込み中のため、取り消しました', 4000);
+        return false;
+      }
+      const idx = ids.map((id) => s.tasks.findIndex((t) => t.id === id));
+      const before = beforeId === null ? null : s.tasks.findIndex((t) => t.id === beforeId);
+      if (idx.length === 0 || idx.some((i) => i < 0) || before === -1) {
+        show('error', '一覧が更新されたため、並べ替えを取り消しました', 4000);
+        return false;
+      }
+      return applyOrder(s, idx, moveBlocksBefore(s.tasks.length, idx, before));
+    };
+    /** 複数選択の各ブロックを、選んでいない隣のブロックと入れ替えて 1 つずつ動かす（端に達した塊は止まる） */
+    const step = async (direction) => {
+      const s = stateRef.current;
+      // ほかの書き込み中に送ると、古い blocks のまま 409 になるので受け付けない
+      if (!idle() || moving || !s?.note) return false;
+      const idx = selRef.current.picked.map((id) => s.tasks.findIndex((t) => t.id === id));
+      if (idx.length === 0 || idx.some((i) => i < 0)) return false;
+      return applyOrder(s, idx, stepBlocks(s.tasks.length, idx, direction));
+    };
     const dragStart = createRowDrag({
       section: () => noteListRef.current,
       line: () => dropLineRef.current,
       list: () => listRef.current,
       header: () => headerRef.current,
       canStart: () => keyRef.current.movable && !busyRef.current && !moving,
-      setDragging: setDraggingId,
-      onDrop: (id, beforeId) => void reorder(id, beforeId),
+      // 複数選択中に、その中の行を掴んだら選択中の全行を動かす。選択外の行なら掴んだ 1 行だけ
+      idsFor: (task) => {
+        const p = selRef.current.picked;
+        return p.length > 1 && p.includes(task.id) ? p : [task.id];
+      },
+      setDragging: setDraggingIds,
+      onDrop: (ids, beforeId) => void reorder(ids, beforeId),
     });
+    const lineOf = (id) => stateRef.current?.tasks.find((x) => x.id === id)?.line ?? -1;
+    const focus = (id) => setSelected({ kind: 'task', id, line: lineOf(id), slot: ++slotRef.current });
+    /** ids（今の一覧の id）を複数選択にする。2 件未満なら複数選択なし */
+    const pickIds = (ids) => {
+      const tasks = stateRef.current?.tasks ?? [];
+      const es = ids.map((id) => tasks.find((t) => t.id === id)).filter(Boolean).map(pickEntry);
+      setPicked(es.length > 1 ? es : []);
+    };
+    // タグ・本文の書き換えで id と全文が変わった行は、行番号で新しいタスクへ付け替える（行番号は変わらない）
+    const remapPicked = (n) => {
+      setPicked((p) => {
+        if (p.length === 0) return p;
+        const es = p.map((e) => n.tasks?.find((t) => t.line === e.line)).filter(Boolean).map(pickEntry);
+        return es.length > 1 ? es : [];
+      });
+    };
     return {
       reorder,
       dragStart,
       filterTag: (tag) => setQuery(`#${tag}`),
-      select: (id) => {
-        const t = stateRef.current?.tasks.find((x) => x.id === id);
-        setSelected({ kind: 'task', id, line: t?.line ?? -1, slot: ++slotRef.current });
+      /**
+       * 行のクリック。普通のクリックはその 1 行だけ（複数選択は解除）、Ctrl（⌘）+クリックは選択に足す・外す、
+       * Shift+クリックはアンカーからクリックした行までを表示順で選ぶ。詳細ペインには最後にクリックした行を出す
+       */
+      select: (id, e) => {
+        const { picked: cur, visible, primaryId } = selRef.current;
+        if (e?.shiftKey) {
+          // アンカーが一覧に無い（編集・並べ替えで id が変わった）ときは、詳細ペインの行を起点にする
+          const anchor = visible.includes(anchorRef.current) ? anchorRef.current : primaryId;
+          pickIds(rangeIds(visible, anchor, id));
+          focus(id);
+          return;
+        }
+        anchorRef.current = id;
+        if (e?.ctrlKey || e?.metaKey) {
+          if (!cur.includes(id)) {
+            pickIds([...cur, id]);
+            focus(id);
+            return;
+          }
+          const rest = cur.filter((x) => x !== id);
+          pickIds(rest);
+          // 詳細ペインの行を外したら、残りの最後の行を出す。何も残らなければ選択なし
+          if (rest.length === 0) setSelected(null);
+          else if (primaryId === id) focus(rest[rest.length - 1]);
+          return;
+        }
+        setPicked([]);
+        focus(id);
       },
-      selectOrphan: (id) => setSelected({ kind: 'orphan', id, line: -1, slot: ++slotRef.current }),
+      clearPick: () => setPicked([]),
+      selectOrphan: (id) => {
+        setPicked([]);
+        setSelected({ kind: 'orphan', id, line: -1, slot: ++slotRef.current });
+      },
       toggle: (task) =>
         idle() &&
         run(() => api.post('/api/task/toggle', { ...target(task), checked: !task.checked }), task.checked ? '未完了に戻しました' : '完了にしました'),
@@ -1318,8 +1448,16 @@ const App = () => {
         const next = await run(
           () => api.post('/api/task/delete', { ...target(task), children: task.children }),
           '削除しました',
-          // 同じ行番号の別タスクへ選択が移らないよう、選択を外す
-          () => setSelected(null),
+          (n) => {
+            // 同じ行番号の別タスクへ選択が移らないよう、選択を外す
+            setSelected(null);
+            // 複数選択は、消したタスクを外し、後ろの行番号を詰めて付け替える（前にある同じ本文の行を消すと、後ろの id の番号がずれる）
+            setPicked((p) => {
+              if (p.length === 0) return p;
+              const es = pickedAfterRemove(p, task.line, 1 + task.children.length, n.tasks ?? []);
+              return es.length > 1 ? es : [];
+            });
+          },
         );
         return !!next;
       },
@@ -1333,6 +1471,7 @@ const App = () => {
           add.length ? 'タグを追加しました' : 'タグを外しました',
           (n) => {
             const byLine = (line) => n.tasks?.find((t) => t.line === line);
+            remapPicked(n);
             setSelected((s) => {
               const moved = s?.kind === 'task' ? byLine(s.line) : null;
               return moved && moved.id !== s.id ? { ...s, id: moved.id } : s;
@@ -1358,6 +1497,7 @@ const App = () => {
           (n) => {
             // 本文が変わると id（キー）も変わるので、同じ行の新しい id へ選択を付け替える（slot は保つ）
             const moved = n.tasks?.find((t) => t.line === task.line);
+            remapPicked(n);
             if (moved) setSelected((s) => (s ? { ...s, id: moved.id, line: moved.line } : s));
           },
         );
@@ -1421,6 +1561,8 @@ const App = () => {
           moving = false;
         }
       },
+      // 詳細の「上へ」「下へ」と Alt+↑↓。複数選択中は選択中の各ブロックを 1 つずつ動かす（1 回の reorder）
+      moveSel: (task, direction) => (selRef.current.picked.length > 1 ? step(direction) : actions.move(task, direction)),
       addLog: async (task, context, date, text) => {
         const next = await run(
           () =>
@@ -1451,9 +1593,10 @@ const App = () => {
       rebind: async (id, taskId) => {
         const task = stateRef.current.tasks.find((t) => t.id === taskId);
         if (!task) return;
-        await run(() => api.post('/api/context/rebind', { id, taskId }), '紐付けました', () =>
-          setSelected({ kind: 'task', id: taskId, line: task.line, slot: ++slotRef.current })
-        );
+        await run(() => api.post('/api/context/rebind', { id, taskId }), '紐付けました', () => {
+          setPicked([]);
+          setSelected({ kind: 'task', id: taskId, line: task.line, slot: ++slotRef.current });
+        });
       },
     };
   }, []);
@@ -1482,10 +1625,32 @@ const App = () => {
       setSelected((s) => ({ ...s, id: selectedTask.id, line: selectedTask.line }));
     }
   }, [selectedTask?.id, selectedTask?.line]);
+  // 一覧が更新されたら（ポーリングでの外部の書き換えなど）複数選択を引き直す。同じ id・同じ行か、全文が一意なものだけ残し、
+  // どれを指すか決められないもの（同じ本文の行が複数あり、行番号もずれた）と消えたものは外す。変わらなければ同じ配列のまま
+  useEffect(() => {
+    if (!state || picked.length === 0) return;
+    const next = resolvePicked(picked, state.tasks);
+    if (next !== picked) setPicked(next.length > 1 ? next : []);
+  }, [state?.tasks, picked]);
+  // 選んでいる行（複数選択が無ければ詳細ペインの 1 行）。行には boolean で渡す（行は Pure なので Set は渡さない）
+  const multi = picked.length > 1;
+  const multiIds = useMemo(() => picked.map((e) => e.id), [picked]);
+  const pickedIds = multi ? multiIds : selectedTask ? [selectedTask.id] : [];
+  const pickedSet = useMemo(() => new Set(pickedIds), [multi ? multiIds : selectedTask?.id]);
+  const draggingSet = useMemo(() => new Set(draggingIds ?? []), [draggingIds]);
+  // Shift+クリックの範囲に使う表示順（期限別では各グループの順、完了は最後）
+  const visible = view === 'note'
+    ? filtered
+    : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
+  selRef.current = { picked: pickedIds, visible: visible.map((t) => t.id), primaryId: selectedTask?.id ?? null };
   // 並べ替えはノート順の表示で、検索欄が空のときだけ
   const movable = view === 'note' && query.trim() === '' && !!state?.note;
   const lastIdx = (state?.tasks.length ?? 0) - 1;
   const selectedIdx = selectedTask ? state.tasks.indexOf(selectedTask) : -1;
+  // 複数選択中の「上へ」「下へ」は、どれか 1 つでも動けるときだけ押せる
+  const pickedIdx = multi ? multiIds.map((id) => state.tasks.findIndex((t) => t.id === id)).filter((i) => i >= 0) : [];
+  const canUp = multi ? !isIdentity(stepBlocks(lastIdx + 1, pickedIdx, 'up')) : selectedIdx > 0;
+  const canDown = multi ? !isIdentity(stepBlocks(lastIdx + 1, pickedIdx, 'down')) : selectedIdx >= 0 && selectedIdx < lastIdx;
   // 別のタスクを選んだら詳細ペインの中を先頭に戻す。1 カラム（スマホ幅）では詳細ペインまでスクロールする
   const detailRef = useRef(null);
   useEffect(() => {
@@ -1504,10 +1669,20 @@ const App = () => {
       const { movable: ok, task } = keyRef.current;
       if (!ok || !task) return;
       e.preventDefault();
-      actions.move(task, e.key === 'ArrowUp' ? 'up' : 'down');
+      actions.moveSel(task, e.key === 'ArrowUp' ? 'up' : 'down');
+    };
+    // Esc で複数選択を解除する（詳細ペインの 1 行は残す）。入力欄の Esc（期限・タグ・検索）とドラッグの取り消しには譲る
+    const onEsc = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (selRef.current.picked.length > 1) setPicked([]);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onEsc);
+    };
   }, []);
   // 履歴を ID で遡るのは、その ID の先頭行のときだけ（同じ ID の 2 行目以降は本文の一致だけで遡る。ID だと先頭行を追ってしまう）
   const historyId = selectedTask?.taskId && state.tasks.find((t) => t.taskId === selectedTask.taskId) === selectedTask
@@ -1569,6 +1744,8 @@ const App = () => {
           duplicateIds=${state?.duplicateIds}
           disabled=${busy || !note}
           onAssign=${actions.assignIds}
+          pickCount=${picked.length}
+          onClearPick=${actions.clearPick}
         />
         ${view === 'note'
           ? html`<section class="note-list" data-group="note" ref=${noteListRef}>
@@ -1580,11 +1757,11 @@ const App = () => {
                   html`<${TaskRow}
                     key=${t.id}
                     task=${t}
-                    selected=${t.id === selectedTask?.id}
+                    selected=${pickedSet.has(t.id)}
                     hasContext=${!!(t.contextId && state.contexts[t.contextId])}
                     actions=${actions}
                     movable=${movable}
-                    dragging=${t.id === draggingId}
+                    dragging=${draggingSet.has(t.id)}
                     tagOpen=${tagOpenFor(t, tagLine)}
                   />`
                 )}
@@ -1597,7 +1774,7 @@ const App = () => {
             cls=${g.id}
             tasks=${grouped[g.id]}
             state=${state ?? { contexts: {} }}
-            selectedId=${selectedTask?.id}
+            pickedSet=${pickedSet}
             tagLine=${tagLine}
             actions=${actions}
           />`
@@ -1608,7 +1785,7 @@ const App = () => {
             html`<${TaskRow}
               key=${t.id}
               task=${t}
-              selected=${t.id === selectedTask?.id}
+              selected=${pickedSet.has(t.id)}
               hasContext=${!!(t.contextId && state.contexts[t.contextId])}
               actions=${actions}
               tagOpen=${tagOpenFor(t, tagLine)}
@@ -1641,8 +1818,9 @@ const App = () => {
             note=${note}
             today=${state.today}
             movable=${movable}
-            canUp=${selectedIdx > 0}
-            canDown=${selectedIdx >= 0 && selectedIdx < lastIdx}
+            canUp=${canUp}
+            canDown=${canDown}
+            pickCount=${picked.length}
             actions=${actions}
           />`
           : selectedOrphan
