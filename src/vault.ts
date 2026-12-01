@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/pro
 import { join, normalize, relative, sep } from 'node:path';
 import type { NoteLines } from './eol.ts';
 import { deleteLines, hasLineBreak, insertLines, joinLines, parseLines, splitLines } from './eol.ts';
+import { mapLimit } from './pool.ts';
 import { extractTaskIds } from './taskid.ts';
 import type { TodoBlock } from './todo.ts';
 import { blockSpan, DATE_RE, insertIndex, InvalidInputError, taskIdOf, todoBlocks, withTaskId } from './todo.ts';
@@ -23,6 +24,8 @@ export interface NoteFile {
 
 const NOTE_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/;
 const INDEX_TTL_MS = 30_000;
+/** ID の採番で全デイリーノートを読むときの同時実行数（/mnt/c の 9p では 1 件ずつだと遅い。64 件ずつの stat で約 0.45 秒） */
+export const TASK_ID_SCAN_CONCURRENCY = 48;
 
 const timestamp = (d = new Date()): string => {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -119,6 +122,7 @@ export class Vault {
   private fileIndex: Map<string, string[]> | null = null;
   private fileIndexAt = 0;
   private indexing: Promise<void> | null = null;
+  private warming: Promise<void> | null = null;
 
   constructor(root: string, backupDir: string) {
     this.root = normalize(root).replace(/\/+$/, '');
@@ -361,11 +365,32 @@ export class Vault {
     await this.writeIfChanged(date, path, content, { lines: next, seps });
   }
 
-  /** 全デイリーノートに書かれている `[id:: ]` の値（重複の確認用。Todo の範囲に限らない） */
+  /**
+   * 全デイリーノートに書かれている `[id:: ]` の値（重複の確認用。Todo の範囲に限らない）。
+   * 温め（warmTaskIds）が実行中ならその完了を待ち、そのあと自分でも走査する。温めは呼び出しより前に始まっており、
+   * その後の書き込みを見落とし得るため、結果は共有しない（温めでキャッシュが埋まるので、2 回目の走査は stat だけで済む）
+   */
   async taskIdsInNotes(): Promise<Set<string>> {
+    if (this.warming) await this.warming.catch(() => undefined);
+    return this.scanTaskIds();
+  }
+
+  /**
+   * taskIdsInNotes のキャッシュを裏で温める（サーバーの起動直後に 1 回呼ぶ）。実行中ならその Promise を返し、二重に読まない。
+   * 失敗は呼び出し側で扱う（次の呼び出しには影響を残さない）
+   */
+  warmTaskIds(): Promise<void> {
+    this.warming ??= this.scanTaskIds()
+      .then(() => undefined)
+      .finally(() => (this.warming = null));
+    return this.warming;
+  }
+
+  /** ノートを同時に TASK_ID_SCAN_CONCURRENCY 件まで並列に読み（stat と、変わったものだけ readFile）、ID を集める */
+  private async scanTaskIds(): Promise<Set<string>> {
+    const notes = await mapLimit(await this.listDates(), TASK_ID_SCAN_CONCURRENCY, (d) => this.readNote(d));
     const out = new Set<string>();
-    for (const d of await this.listDates()) {
-      const note = await this.readNote(d);
+    for (const note of notes) {
       let ids = this.idCache.get(note);
       if (!ids) {
         ids = extractTaskIds(note.content);

@@ -531,4 +531,11 @@ console.log(`[task-board] context=${CONFIG.contextDir} backup=${CONFIG.backupDir
 await poll();
 createServer((req, res) => void handler(req, res)).listen(CONFIG.port, '127.0.0.1', () => {
   console.log(`[task-board] http://127.0.0.1:${CONFIG.port}/`);
+  // 採番で読む全デイリーノートのキャッシュを裏で温める（最初の追加の待ちを短くする）。
+  // 初回の表示（poll）が済んでから始め、待たない。失敗してもログだけ残す
+  const t = performance.now();
+  vault
+    .warmTaskIds()
+    .then(() => console.log(`[task-board] warmed task ids in ${Math.round(performance.now() - t)}ms`))
+    .catch((e) => console.error('[task-board] warm task ids', e));
 });
