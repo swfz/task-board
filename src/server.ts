@@ -308,6 +308,30 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
         }),
       );
     }
+    case '/api/task/delete-many': {
+      // 複数選択したタスクをまとめて消す。blocks は消すブロックだけ（画面で見た行番号・全文・サブ項目）
+      const date = str(body.date, 'date');
+      if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
+      if (!Array.isArray(body.blocks)) throw new HttpError(400, 'blocks がありません');
+      const blocks = body.blocks.map((b, i) => blockRef(b, `blocks[${i}]`));
+      // 空・重複・ノートのブロック数より多い指定は vault 側で 400。ここでは表示中の全タスク数を上限にする（キューに入る前に弾く）
+      if (blocks.length > (board.current()?.tasks.length ?? 0)) throw new HttpError(400, '消すタスクが多すぎます');
+      return json(
+        await mutate(async () => {
+          // 消す前に、各行に紐付いていたコンテキストを画面の状態から引く（同じコンテキストは 1 回だけ）
+          const contexts = await store.list();
+          const tasks = board.current()?.tasks;
+          const linked = new Set<string>();
+          for (const b of blocks) {
+            const id = contextToFollow(tasks, b.line, b.original, contexts, normalizeKey(b.original));
+            if (id) linked.add(id);
+          }
+          await vault.deleteTasks(date, blocks);
+          // 単体の削除と同じく、ファイルは消さずに deleted にする（ノートの書き込みが成功した後だけ）
+          for (const id of linked) await store.update(id, { status: 'deleted' }, false);
+        }),
+      );
+    }
     case '/api/task/add': {
       const date = str(body.date, 'date');
       if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');

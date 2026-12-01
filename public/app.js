@@ -470,6 +470,23 @@ class TaskRow extends Pure {
         ${tagOpen ? html`<${TagPopover} task=${task} actions=${actions} />` : null}
       </span>
       <${DueCell} task=${task} actions=${actions} />
+      <span class="row-del-wrap">
+        <button
+          type="button"
+          class="row-del"
+          aria-label="削除"
+          title="このタスクを削除"
+          data-row-delete
+          onClick=${(e) => {
+            // 修飾キー付きなら行の選択に回す
+            if (withModifier(e)) return;
+            e.stopPropagation();
+            // フォーカスを残すと、確認後の Delete キー・Esc が入力欄扱いになるので外す
+            e.currentTarget.blur();
+            actions.remove(task);
+          }}
+        >×</button>
+      </span>
     </div>`;
   }
 }
@@ -1069,10 +1086,10 @@ const createRowDrag = ({ section, line, list, header, canStart, idsFor, setDragg
 };
 
 /**
- * 一覧の上の ID の行。「ID を振る（N 件）」ボタンと、同じ ID が複数行にあるときの警告、複数選択の「N 件選択中」と「解除」。
+ * 一覧の上の ID の行。「ID を振る（N 件）」ボタンと、同じ ID が複数行にあるときの警告、複数選択の「N 件選択中」と「削除」「解除」。
  * 高さは常に固定で、警告と複数選択の表示は visibility だけで出し入れする（枠の幅は常に取り、周りの要素を動かさない）
  */
-const IdBar = ({ missing, duplicateIds, disabled, onAssign, pickCount, onClearPick }) => {
+const IdBar = ({ missing, duplicateIds, disabled, onAssign, pickCount, onClearPick, onRemovePick }) => {
   const dup = duplicateIds ?? [];
   const warn = dup.length
     ? `同じ ID の行が複数あります（先頭の行だけを紐付けます）: ${dup.join(', ')}`
@@ -1088,6 +1105,15 @@ const IdBar = ({ missing, duplicateIds, disabled, onAssign, pickCount, onClearPi
     <span class=${`id-warn${dup.length ? ' show' : ''}`} data-dup-warning title=${warn} role="status">${warn}</span>
     <span class=${`pick-bar${pickCount > 1 ? ' show' : ''}`} data-pick-bar role="status">
       <span data-pick-count>${pickCount > 1 ? `${pickCount} 件選択中` : ''}</span>
+      <button
+        type="button"
+        class="danger"
+        data-pick-delete
+        tabindex=${pickCount > 1 ? 0 : -1}
+        disabled=${disabled}
+        title="選択中のタスクをまとめて削除（Delete）"
+        onClick=${onRemovePick}
+      >削除</button>
       <button type="button" data-pick-clear tabindex=${pickCount > 1 ? 0 : -1} title="複数選択を解除（Esc）" onClick=${onClearPick}>解除</button>
     </span>
   </div>`;
@@ -1442,21 +1468,63 @@ const App = () => {
       toggle: (task) =>
         idle() &&
         run(() => api.post('/api/task/toggle', { ...target(task), checked: !task.checked }), task.checked ? '未完了に戻しました' : '完了にしました'),
+      // 詳細の「削除」・行の削除ボタン・1 件選択中の Delete キー
       remove: async (task) => {
+        if (!idle()) return false;
         const extra = task.children.length ? `\n（サブ項目 ${task.children.length} 行も一緒に消えます）` : '';
         if (!window.confirm(`このタスクをノートから削除しますか？${extra}\n\n${task.body}`)) return false;
+        // 行の削除ボタンでは、詳細ペインに出ている行とは別の行を消すことがある。消す前の一覧で、詳細ペインの行の全文を引いておく
+        const before = stateRef.current?.tasks ?? [];
+        const count = 1 + task.children.length;
         const next = await run(
           () => api.post('/api/task/delete', { ...target(task), children: task.children }),
           '削除しました',
           (n) => {
-            // 同じ行番号の別タスクへ選択が移らないよう、選択を外す
-            setSelected(null);
+            // 消したタスクを選んでいたら選択を外す（同じ行番号の別タスクへ選択が移らないように）。
+            // 別のタスクを選んでいたら、後ろの行番号を詰めて同じ全文のタスクへ付け替える（slot は保ち、詳細ペインは作り直さない）
+            setSelected((sel) => {
+              if (sel?.kind !== 'task') return sel;
+              const old = before.find((t) => t.id === sel.id) ?? before.find((t) => t.line === sel.line);
+              if (!old || old.line === task.line) return null;
+              const line = old.line > task.line ? old.line - count : old.line;
+              const m = n.tasks?.find((t) => t.line === line && t.raw === old.raw);
+              return m ? { ...sel, id: m.id, line: m.line } : null;
+            });
             // 複数選択は、消したタスクを外し、後ろの行番号を詰めて付け替える（前にある同じ本文の行を消すと、後ろの id の番号がずれる）
             setPicked((p) => {
               if (p.length === 0) return p;
-              const es = pickedAfterRemove(p, task.line, 1 + task.children.length, n.tasks ?? []);
+              const es = pickedAfterRemove(p, task.line, count, n.tasks ?? []);
               return es.length > 1 ? es : [];
             });
+          },
+        );
+        return !!next;
+      },
+      /**
+       * 複数選択したタスクをまとめて削除する（「N 件選択中」の「削除」と、2 件以上を選んでいるときの Delete キー）。
+       * 対象は選択中のうち今の一覧（stateRef の tasks）にあるもの。確認は 1 回で、消した後は複数選択と詳細ペインの選択を外す
+       */
+      removePicked: async () => {
+        if (!idle()) return false;
+        const s = stateRef.current;
+        if (!s?.note) return false;
+        const ids = new Set(selRef.current.picked);
+        // ノートの順に並べる（確認の一覧もノートの順）
+        const tasks = s.tasks.filter((t) => ids.has(t.id));
+        if (tasks.length === 0) return false;
+        if (tasks.length === 1) return actions.remove(tasks[0]);
+        const SHOW = 5;
+        const list = tasks.slice(0, SHOW).map((t) => `・${t.body}`);
+        if (tasks.length > SHOW) list.push(`ほか ${tasks.length - SHOW} 件`);
+        const childCount = tasks.reduce((n, t) => n + t.children.length, 0);
+        const extra = childCount ? `\n（サブ項目 計 ${childCount} 行も一緒に消えます）` : '';
+        if (!window.confirm(`選択中の ${tasks.length} 件のタスクをノートから削除しますか？${extra}\n\n${list.join('\n')}`)) return false;
+        const next = await run(
+          () => api.post('/api/task/delete-many', { date: s.note.date, blocks: tasks.map(blockOf) }),
+          `${tasks.length} 件削除しました`,
+          () => {
+            setPicked([]);
+            setSelected(null);
           },
         );
         return !!next;
@@ -1677,11 +1745,23 @@ const App = () => {
       if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
       if (selRef.current.picked.length > 1) setPicked([]);
     };
+    // Delete（Mac は Backspace も）で選択中のタスクを削除する（確認あり）。2 件以上ならまとめて、1 件なら詳細の「削除」と同じ。
+    // 入力欄・textarea・contenteditable にフォーカスがあるとき、修飾キー付き、押しっぱなしの繰り返しは無視する
+    const onDelete = (e) => {
+      if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.defaultPrevented || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
+      if (e.target.isContentEditable || e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (selRef.current.picked.length === 0) return;
+      e.preventDefault();
+      actions.removePicked();
+    };
     window.addEventListener('keydown', onKey);
     window.addEventListener('keydown', onEsc);
+    window.addEventListener('keydown', onDelete);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keydown', onEsc);
+      window.removeEventListener('keydown', onDelete);
     };
   }, []);
   // 履歴を ID で遡るのは、その ID の先頭行のときだけ（同じ ID の 2 行目以降は本文の一致だけで遡る。ID だと先頭行を追ってしまう）
@@ -1746,6 +1826,7 @@ const App = () => {
           onAssign=${actions.assignIds}
           pickCount=${picked.length}
           onClearPick=${actions.clearPick}
+          onRemovePick=${actions.removePicked}
         />
         ${view === 'note'
           ? html`<section class="note-list" data-group="note" ref=${noteListRef}>

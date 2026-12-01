@@ -513,3 +513,137 @@ test('reorderLines: ブロックが無ければそのまま', () => {
   assert.deepEqual(reorderLines(['# x', '## Todo', 'text'], []), ['# x', '## Todo', 'text']);
   assert.deepEqual(reorderLines(['# x'], []), ['# x']);
 });
+
+// deleteTasks: 複数選択のまとめて削除。期待値は lines から [start, end) の範囲を後ろから消したもの
+const without = (lines: string[], spans: [number, number][]): string[] => {
+  const out = [...lines];
+  for (const [s, e] of [...spans].sort((a, b) => b[0] - a[0])) out.splice(s, e - s);
+  return out;
+};
+const spanOf = (r: { line: number; children: string[] }): [number, number] => [r.line, r.line + 1 + r.children.length];
+const KEEP = ['', '### 小見出し（範囲は終わらない）', 'メモの地の文', '    - 地の文の後のインデント行（どのブロックにも入らない）'];
+
+test('deleteTasks: 離れた 3 ブロックをサブ項目ごと 1 回で消し、間の行と末尾改行を保ち、バックアップは 1 つ', async () => {
+  const { dir, vault, root, backup } = await setup();
+  try {
+    const path = `${root}/daily_note/2026-11-28.md`;
+    const before = await readText(path);
+    const lines = before.split('\n');
+    const a = ref(lines, '- [ ] 資料を作る');
+    const b = ref(lines, '- [ ] 買い物リストを作る');
+    const c = ref(lines, '- [/] 進行中のタスク');
+    assert.deepEqual(a.children.length, 2);
+    // 渡す順は行番号の順でなくてよい
+    await vault.deleteTasks('2026-11-28', [b, c, a]);
+    const after = await readText(path);
+    assert.deepEqual(after, without(lines, [spanOf(a), spanOf(b), spanOf(c)]).join('\n'));
+    assert.deepEqual(after.endsWith('\n'), true);
+    // 間の空行・小見出し・地の文・どのブロックにも入らないインデント行は残る
+    const l = after.split('\n');
+    const h = l.indexOf(KEEP[1]);
+    assert.deepEqual(l.slice(h - 1, h + 4), [KEEP[0], KEEP[1], '- [ ] 小見出しの下のタスク [due:: 2026-11-30]', KEEP[2], KEEP[3]]);
+    assert.deepEqual(l[h + 4], '');
+    assert.deepEqual(l[h + 5], '## Habits');
+    assert.deepEqual((await listDir(backup)).length, 1);
+    // バックアップは消す前の内容
+    assert.deepEqual(await readText(`${backup}/${(await listDir(backup))[0]}`), before);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+test('deleteTasks: 隣り合ったブロック・空行と小見出しを挟んだブロックを消しても、間の空行・小見出し・地の文は残る', async () => {
+  const { dir, vault, root, backup } = await setup();
+  try {
+    const path = `${root}/daily_note/2026-11-28.md`;
+    const lines = (await readText(path)).split('\n');
+    const adj = ['- [ ] 週次レビューの準備', '- [ ] 本を読む', '- [ ] 存在しないリンクのタスク'].map((p) => ref(lines, p));
+    await vault.deleteTasks('2026-11-28', adj);
+    const l1 = (await readText(path)).split('\n');
+    assert.deepEqual(l1, without(lines, adj.map(spanOf)));
+    // 買い物リスト（空行・### 小見出しの直前）と小見出しの下のタスク（地の文の直前）は todoBlocks 上で隣り合う
+    const b = ref(l1, '- [ ] 買い物リストを作る');
+    const c = ref(l1, '- [ ] 小見出しの下のタスク');
+    await vault.deleteTasks('2026-11-28', [c, b]);
+    const l2 = (await readText(path)).split('\n');
+    assert.deepEqual(l2, without(l1, [spanOf(b), spanOf(c)]));
+    const h = l2.indexOf(KEEP[1]);
+    assert.deepEqual(l2.slice(h - 2, h + 4), ['- [x] 植物に水をやる', ...KEEP, '- [/] 進行中のタスク']);
+    assert.deepEqual((await listDir(backup)).length, 2);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+test('deleteTasks: 1 ブロックでも行・サブ項目が変わっていたら ConflictError（409）で何も書かない', async () => {
+  const { dir, vault, root, backup } = await setup();
+  try {
+    const path = `${root}/daily_note/2026-11-28.md`;
+    const before = await readText(path);
+    const lines = before.split('\n');
+    const a = ref(lines, '- [ ] 資料を作る');
+    const b = ref(lines, '- [ ] 買い物リストを作る');
+    const cases = [
+      [a, { ...b, original: '- [ ] 別の本文' }],
+      // サブ項目が画面で見た内容から増えていた
+      [{ ...a, children: a.children.slice(1) }, b],
+      // 行番号がずれた
+      [a, { ...b, line: b.line + 1 }],
+      // タスク行でない行・`## Todo` の外のタスク行
+      [a, { line: 0, original: lines[0], children: [] }],
+      [a, ref(lines, '- [ ] 散歩')],
+    ];
+    for (const blocks of cases) await assert.rejects(vault.deleteTasks('2026-11-28', blocks), ConflictError);
+    assert.deepEqual(await readText(path), before);
+    // ファイルが外部で書き換わった後に、前の内容で消そうとしても同じ（1 つだけ変わっていても、ほかも消さない）
+    const edited = before.replace('- [ ] 買い物リストを作る #home', '- [x] 買い物リストを作る #home');
+    await writeText(path, edited);
+    await assert.rejects(vault.deleteTasks('2026-11-28', [a, b]), ConflictError);
+    assert.deepEqual(await readText(path), edited);
+    assert.deepEqual(await listDir(backup).catch(() => []), []);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+test('deleteTasks: 空・重複・ノートのブロック数より多い指定は InvalidInputError（400）で何も書かない', async () => {
+  const { dir, vault, root, backup } = await setup();
+  try {
+    const path = `${root}/daily_note/2026-11-28.md`;
+    const before = await readText(path);
+    const a = ref(before.split('\n'), '- [ ] 資料を作る');
+    await assert.rejects(vault.deleteTasks('2026-11-28', []), InvalidInputError);
+    await assert.rejects(vault.deleteTasks('2026-11-28', [a, { ...a }]), InvalidInputError);
+    // 8 ブロックのノートに 9 件
+    const many = [...Array(9).keys()].map((i) => ({ line: 100 + i, original: `- [ ] x${i}`, children: [] }));
+    await assert.rejects(vault.deleteTasks('2026-11-28', many), InvalidInputError);
+    assert.deepEqual(await readText(path), before);
+    assert.deepEqual(await listDir(backup).catch(() => []), []);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+test('deleteTasks: 末尾改行の無いファイルで最後の 2 ブロックを消しても末尾改行は無いまま。全ブロックも消せる', async () => {
+  const { dir, vault, root } = await setup();
+  try {
+    const path = `${root}/daily_note/2026-11-28.md`;
+    const lines = (await readText(path)).split('\n');
+    // `## Todo` が最後の節で、最終行がタスク行（末尾改行なし）
+    const cut = lines.slice(0, lines.indexOf('## Habits') - 1);
+    await writeText(path, cut.join('\n'));
+    const last2 = [ref(cut, '- [ ] 小見出しの下のタスク'), ref(cut, '- [/] 進行中のタスク')];
+    await vault.deleteTasks('2026-11-28', last2);
+    const after = await readText(path);
+    assert.deepEqual(after, without(cut, last2.map(spanOf)).join('\n'));
+    assert.deepEqual(after.endsWith(KEEP[3]), true);
+    const rest = after.split('\n');
+    const all = rest.filter((x) => x.startsWith('- [')).map((x) => ref(rest, x));
+    await vault.deleteTasks('2026-11-28', all);
+    const empty = await readText(path);
+    assert.deepEqual(empty.split('\n').some((x) => x.startsWith('- [')), false);
+    assert.deepEqual(empty.endsWith(KEEP[3]), true);
+  } finally {
+    await removeDir(dir);
+  }
+});

@@ -134,6 +134,35 @@ test('書く: 追加・削除・上下移動・並べ替え・ID 付与で CRLF 
   });
 });
 
+test('書く: まとめて削除（離れたブロック・末尾の隣り合ったブロック）で CRLF を保つ', async () => {
+  const apart = await sameAsLf(async (v, d) => {
+    const blocks = await refs(v, d);
+    await v.deleteTasks(d, [blocks[2], blocks[0]]);
+  });
+  assert.ok(apart.includes('## Todo\n- [ ] 資料Dを読む\n- [ ] 備品Eを発注する ^blk1\n\n## メモ'));
+  // 末尾改行の無いノートの、最後の 2 ブロック
+  const tail = await sameAsLf(
+    async (v, d) => {
+      const blocks = await refs(v, d);
+      await v.deleteTasks(d, blocks.slice(2));
+    },
+    (crlf) => crlf.slice(0, crlf.indexOf('\r\n\r\n## メモ')),
+  );
+  assert.ok(tail.endsWith('    - 宛先を確認する\n- [ ] 資料Dを読む'));
+});
+
+test('混在: まとめて削除は、消した行の改行コードごと消し、残る行の改行コードは変えない', async () => {
+  // 資料D（CRLF）と請求書C（LF、サブ項目付き）を消す
+  assert.equal(
+    await onMixed(MIXED_IN_TODO, async (v) => v.deleteTasks(LATEST, await refs(v, LATEST))),
+    '---\r\ntags: daily\r\n---\r\n# 2026-11-23\n\n## Todo\n\n## メモ\n- ダミーのメモ\n',
+  );
+  assert.equal(
+    await onMixed(MIXED_TODO_CRLF, async (v) => v.deleteTasks(LATEST, (await refs(v, LATEST)).slice(0, 1))),
+    MIXED_TODO_CRLF.replace('- [ ] 請求書Cを送る\r\n    - 宛先を確認する\r\n', ''),
+  );
+});
+
 test('書く: 末尾改行の無い CRLF のノートでも、末尾改行の無いまま書く（追加・削除・移動）', async () => {
   // Todo が最後の節で、最終行がタスク行（末尾改行なし）
   const noEol = (crlf: string) => crlf.slice(0, crlf.indexOf('\r\n\r\n## メモ'));
