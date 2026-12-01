@@ -144,7 +144,8 @@ textarea::placeholder {
   font-size: 16px;
   margin: 0;
   white-space: nowrap;
-  color: var(--accent-text);
+  /* タイトルは太字の大きめの文字なので、薄めない #ff0087 をそのまま使う（ヘッダの地の上で 4.6:1） */
+  color: var(--accent);
 }
 .note-info {
   color: var(--muted);
