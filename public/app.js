@@ -441,8 +441,10 @@ const DueInput = ({ task, actions, onDone }) => {
 const DueCell = ({ task, actions }) => {
   const [editing, setEditing] = useState(false);
   const overdue = task.group === 'overdue' && !task.checked;
+  // 完了したタスクは色分けしない（弱い文字のまま）
+  const urgency = task.checked ? '' : task.urgency ?? '';
   return html`<span
-    class=${`due${overdue ? ' overdue' : ''}${editing ? ' editing' : ''}`}
+    class=${`due${overdue ? ' overdue' : ''}${urgency ? ` due-${urgency}` : ''}${editing ? ' editing' : ''}`}
     data-due
     title="クリックで期限を変更"
     onClick=${(e) => {

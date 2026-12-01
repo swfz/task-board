@@ -322,6 +322,17 @@ export const dueGroup = (due: string | null, today: string): DueGroup => {
   return 'later';
 };
 
+/** 期限の迫り具合（行の期限の色分けに使う）。今日〜3 日後 = near、4〜14 日後 = soon、15 日後以降 = later */
+export type DueUrgency = 'overdue' | 'near' | 'soon' | 'later' | 'none';
+
+export const dueUrgency = (due: string | null, today: string): DueUrgency => {
+  if (!due || !DATE_RE.test(due)) return 'none';
+  if (due < today) return 'overdue';
+  if (due <= addDays(today, 3)) return 'near';
+  if (due <= addDays(today, 14)) return 'soon';
+  return 'later';
+};
+
 /** ローカルタイムゾーンでの YYYY-MM-DD（toISOString は UTC なので使わない） */
 export const localDate = (d = new Date()): string => {
   const p = (n: number) => String(n).padStart(2, '0');
