@@ -425,6 +425,70 @@ details.group[open] > summary .group-title > span:first-child::before {
     scroll-margin-top: calc(var(--header-h) + 8px);
   }
 }
+/* 縦長の画面: 上に一覧、仕切り（16px の行）、下に詳細。ヘッダの下の高さを分け、それぞれの中でスクロールする（ページ全体はスクロールしない）。
+   幅 860px 以下の 1 カラムより優先する（後ろに置く）。条件は app.js の PORTRAIT_MQ と同じ。
+   一覧の高さは --list-r（上下のペインに使える高さ --pane-h に対する比率）で、一覧 120px 以上・詳細 160px 以上に clamp() で丸める。
+   .main・body には overflow を付けず、行の高さだけで画面に収める */
+@media (orientation: portrait) {
+  .main,
+  .main.custom {
+    --pane-h: calc(100dvh - var(--header-h) - 48px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows:
+      clamp(120px, calc(var(--pane-h) * var(--list-r, 0.4762)), calc(var(--pane-h) - 160px))
+      16px
+      minmax(0, 1fr);
+    gap: 0;
+    height: calc(100dvh - var(--header-h));
+    align-items: stretch;
+  }
+  /* スクロールバーの出し入れで中身が横にずれないよう、その幅を常に取っておく */
+  .list-panel,
+  .detail {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .detail {
+    position: static;
+    max-height: none;
+  }
+}
+/* 縦長の画面での仕切り（横向き）。当たり判定は 8px。ホバー・フォーカス・ドラッグ中だけ中央に線を出す */
+.row-resizer {
+  align-self: center;
+  height: 8px;
+  position: relative;
+  cursor: row-resize;
+  touch-action: none;
+  border-radius: 4px;
+}
+.row-resizer::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 2px;
+  border-radius: 1px;
+  background: transparent;
+}
+.row-resizer:hover::after,
+.row-resizer:focus-visible::after,
+body.row-resizing .row-resizer::after {
+  background: var(--accent);
+}
+.row-resizer:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+body.row-resizing,
+body.row-resizing * {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: row-resize !important;
+}
 .detail .placeholder {
   color: var(--muted);
 }
