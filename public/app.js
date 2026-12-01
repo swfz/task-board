@@ -23,6 +23,7 @@ import {
   rangeIds,
   resolvePicked,
   stepBlocks,
+  taskAfterRemove,
 } from './order.js';
 
 const POLL_MS = 2000;
@@ -137,6 +138,15 @@ const tagOpenFor = (t, p) => !!p && p.line === t.line && p.raw === t.raw;
 
 /** Ctrl（Mac は ⌘）・Shift 付きのクリックか。行の中の部品（タグ・期限・チェックボックスなど）は、これなら自分の動作をせず行の選択に回す */
 const withModifier = (e) => e.ctrlKey || e.metaKey || e.shiftKey;
+
+/** Mac か（Backspace でも削除する）。Windows などでは Backspace を誤って押しても削除の確認を出さない */
+const IS_MAC = (() => {
+  try {
+    return /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+  } catch {
+    return false;
+  }
+})();
 
 const TagChips = ({ tags, onPick, onRemove }) =>
   tags.length === 0
@@ -1473,27 +1483,26 @@ const App = () => {
         if (!idle()) return false;
         const extra = task.children.length ? `\n（サブ項目 ${task.children.length} 行も一緒に消えます）` : '';
         if (!window.confirm(`このタスクをノートから削除しますか？${extra}\n\n${task.body}`)) return false;
-        // 行の削除ボタンでは、詳細ペインに出ている行とは別の行を消すことがある。消す前の一覧で、詳細ペインの行の全文を引いておく
+        // 行の削除ボタンでは、詳細ペインに出ている行とは別の行を消すことがある。消した後の選択は、消す前の一覧の中の位置で引き直す
+        // （消えた行数はサブ項目の間の空行も含めてサーバーが決めるので、画面では行番号を詰めない。taskAfterRemove）
         const before = stateRef.current?.tasks ?? [];
-        const count = 1 + task.children.length;
         const next = await run(
           () => api.post('/api/task/delete', { ...target(task), children: task.children }),
           '削除しました',
           (n) => {
             // 消したタスクを選んでいたら選択を外す（同じ行番号の別タスクへ選択が移らないように）。
-            // 別のタスクを選んでいたら、後ろの行番号を詰めて同じ全文のタスクへ付け替える（slot は保ち、詳細ペインは作り直さない）
+            // 別のタスクを選んでいたら、消した後の同じタスクへ付け替える（slot は保ち、詳細ペインは作り直さない）
+            const after = n.tasks ?? [];
             setSelected((sel) => {
               if (sel?.kind !== 'task') return sel;
               const old = before.find((t) => t.id === sel.id) ?? before.find((t) => t.line === sel.line);
-              if (!old || old.line === task.line) return null;
-              const line = old.line > task.line ? old.line - count : old.line;
-              const m = n.tasks?.find((t) => t.line === line && t.raw === old.raw);
+              const m = old ? taskAfterRemove(old, task.line, before, after) : undefined;
               return m ? { ...sel, id: m.id, line: m.line } : null;
             });
-            // 複数選択は、消したタスクを外し、後ろの行番号を詰めて付け替える（前にある同じ本文の行を消すと、後ろの id の番号がずれる）
+            // 複数選択は、消したタスクを外して付け替える（前にある同じ本文の行を消すと、後ろの id の番号がずれる）
             setPicked((p) => {
               if (p.length === 0) return p;
-              const es = pickedAfterRemove(p, task.line, count, n.tasks ?? []);
+              const es = pickedAfterRemove(p, task.line, before, after);
               return es.length > 1 ? es : [];
             });
           },
@@ -1501,23 +1510,30 @@ const App = () => {
         return !!next;
       },
       /**
-       * 複数選択したタスクをまとめて削除する（「N 件選択中」の「削除」と、2 件以上を選んでいるときの Delete キー）。
-       * 対象は選択中のうち今の一覧（stateRef の tasks）にあるもの。確認は 1 回で、消した後は複数選択と詳細ペインの選択を外す
+       * 選択中のタスクを削除する（「N 件選択中」の「削除」と Delete キー）。
+       * 対象は選択中のうち、画面に見えている行（selRef の visible。検索で隠れている行は除く）にあるもの。0 件なら何もしない。
+       * 隠れている選択が無く 1 件なら詳細の「削除」と同じ。それ以外はまとめて削除し、確認は 1 回で、消した後は複数選択と詳細ペインの選択を外す
        */
       removePicked: async () => {
         if (!idle()) return false;
         const s = stateRef.current;
         if (!s?.note) return false;
         const ids = new Set(selRef.current.picked);
+        const shown = new Set(selRef.current.visible);
         // ノートの順に並べる（確認の一覧もノートの順）
-        const tasks = s.tasks.filter((t) => ids.has(t.id));
+        const inList = s.tasks.filter((t) => ids.has(t.id));
+        const tasks = inList.filter((t) => shown.has(t.id));
+        const hidden = inList.length - tasks.length;
         if (tasks.length === 0) return false;
-        if (tasks.length === 1) return actions.remove(tasks[0]);
+        if (tasks.length === 1 && hidden === 0) return actions.remove(tasks[0]);
         const SHOW = 5;
         const list = tasks.slice(0, SHOW).map((t) => `・${t.body}`);
         if (tasks.length > SHOW) list.push(`ほか ${tasks.length - SHOW} 件`);
         const childCount = tasks.reduce((n, t) => n + t.children.length, 0);
-        const extra = childCount ? `\n（サブ項目 計 ${childCount} 行も一緒に消えます）` : '';
+        const extra = [
+          childCount ? `\n（サブ項目 計 ${childCount} 行も一緒に消えます）` : '',
+          hidden ? `\n（検索で隠れている ${hidden} 件は削除しません）` : '',
+        ].join('');
         if (!window.confirm(`選択中の ${tasks.length} 件のタスクをノートから削除しますか？${extra}\n\n${list.join('\n')}`)) return false;
         const next = await run(
           () => api.post('/api/task/delete-many', { date: s.note.date, blocks: tasks.map(blockOf) }),
@@ -1745,10 +1761,10 @@ const App = () => {
       if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
       if (selRef.current.picked.length > 1) setPicked([]);
     };
-    // Delete（Mac は Backspace も）で選択中のタスクを削除する（確認あり）。2 件以上ならまとめて、1 件なら詳細の「削除」と同じ。
-    // 入力欄・textarea・contenteditable にフォーカスがあるとき、修飾キー付き、押しっぱなしの繰り返しは無視する
+    // Delete（Mac は Backspace も）で選択中のタスクを削除する（確認あり。対象は見えている行だけ）。
+    // Mac 以外の Backspace、入力欄・textarea・contenteditable にフォーカスがあるとき、修飾キー付き、押しっぱなしの繰り返しは無視する
     const onDelete = (e) => {
-      if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.defaultPrevented || e.repeat) return;
+      if ((e.key !== 'Delete' && !(IS_MAC && e.key === 'Backspace')) || e.defaultPrevented || e.repeat) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
       if (e.target.isContentEditable || e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
       if (selRef.current.picked.length === 0) return;

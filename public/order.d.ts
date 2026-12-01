@@ -10,9 +10,15 @@ export interface PickEntry {
 }
 export declare const pickEntry: (t: PickEntry) => PickEntry;
 export declare const resolvePicked: (entries: PickEntry[], tasks: PickEntry[]) => PickEntry[];
+export declare const taskAfterRemove: <T extends PickEntry>(
+  entry: PickEntry,
+  line: number,
+  before: PickEntry[],
+  after: T[],
+) => T | undefined;
 export declare const pickedAfterRemove: (
   entries: PickEntry[],
   line: number,
-  count: number,
-  tasks: PickEntry[],
+  before: PickEntry[],
+  after: PickEntry[],
 ) => PickEntry[];

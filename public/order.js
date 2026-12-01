@@ -87,16 +87,26 @@ export const resolvePicked = (entries, tasks) => {
 };
 
 /**
- * line 行目から count 行のブロック（タスク行とサブ項目）を消した後の複数選択。消したタスクは外し、後ろの行番号を count だけ詰めて、
- * 消した後の一覧（tasks）の同じ行・同じ全文のタスクへ付け替える（同じ本文の行どうしで番号がずれた id もこれで追える）。引けないものは外す
+ * line 行目のタスクを 1 件消した後に、消す前の一覧（before）の entry が、消した後の一覧（after）のどのタスクに当たるか。
+ * 消したタスク自身と引けないものは undefined。
+ * 消したブロックの行数（サブ項目の間の空行を含むかはサーバーの blockSpan で決まる）は画面から正しく求められないので、
+ * 行番号ではなく一覧の中の位置で引く: 削除は並びを変えないので、消したタスクより後ろは 1 つ前へ詰まる。
+ * 引いた先は全文が同じことを確かめる（同じ本文の行どうしで番号がずれた id もこれで追える）。
+ * 消した後の一覧の件数が 1 件減っていなければ（外部の書き換えと重なった）位置では引かず、resolvePicked と同じ確かなものだけにする
  */
-export const pickedAfterRemove = (entries, line, count, tasks) => {
-  const byLine = new Map(tasks.map((t) => [t.line, t]));
-  return collect(
-    entries.filter((e) => e.line !== line),
-    (e) => {
-      const t = byLine.get(e.line > line ? e.line - count : e.line);
-      return t && t.raw === e.raw ? t : undefined;
-    },
-  );
+export const taskAfterRemove = (entry, line, before, after) => {
+  if (entry.line === line) return undefined;
+  const del = before.findIndex((t) => t.line === line);
+  if (del < 0 || after.length !== before.length - 1) {
+    const [e] = resolvePicked([entry], after);
+    return e ? after.find((t) => t.id === e.id) : undefined;
+  }
+  const i = before.findIndex((t) => t.line === entry.line && t.raw === entry.raw);
+  if (i < 0) return undefined;
+  const t = after[i > del ? i - 1 : i];
+  return t && t.raw === entry.raw ? t : undefined;
 };
+
+/** line 行目のタスクを消した後の複数選択。消したタスクは外し、残りは taskAfterRemove で付け替える。引けないものは外す */
+export const pickedAfterRemove = (entries, line, before, after) =>
+  collect(entries, (e) => taskAfterRemove(e, line, before, after));
