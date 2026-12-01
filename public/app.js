@@ -1175,6 +1175,8 @@ const useListWidth = (mainRef) => {
  */
 const ColResizer = ({ width, bounds, listRef, onChange, onCommit }) => {
   const value = Math.round(width ?? bounds.def);
+  // ドラッグの途中で縦長に切り替わると unmount されて pointerup が届かないので、ここで body のクラスを外す
+  useEffect(() => () => document.body.classList.remove('col-resizing'), []);
   const onPointerDown = (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -1256,6 +1258,8 @@ const RowResizer = ({ ratio, listRef, onChange, onCommit }) => {
   }, []);
   const max = Math.max(LIST_H_MIN, inner - DETAIL_H_MIN);
   const value = Math.round(Math.min(Math.max((ratio ?? 1 / 2.1) * inner, LIST_H_MIN), max));
+  // ドラッグの途中で横長に切り替わると unmount されて pointerup が届かないので、ここで body のクラスを外す
+  useEffect(() => () => document.body.classList.remove('row-resizing'), []);
   const onPointerDown = (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
