@@ -832,7 +832,7 @@ const Timeline = ({ history, error, log, onRemove }) => {
   </div>`;
 };
 
-const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, pickCount, movable, actions }) => {
+const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(task.body);
   const [due, setDue] = useState(task.due ?? '');
@@ -849,6 +849,9 @@ const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, pic
   const { history, error: historyError } = useHistory(task.key, historyId, task.raw, task.children.join('\n'), note.date);
   const addLog = useCallback((date, text) => actions.addLog(task, context, date, text), [task, context]);
   const removeLog = useCallback((entry) => actions.removeLog(context, entry), [context]);
+  const lineMeta = `${note.date} の ${task.line + 1} 行目${task.taskId ? ` / ID ${task.taskId}` : ''}${
+    task.blockId ? ` / ^${task.blockId}` : ''
+  }${task.duplicateId ? '（同じ ID の行が複数あります）' : ''}`;
   return html`<div data-detail="task">
     <h2>タスク</h2>
     <div class="title-row">
@@ -875,55 +878,39 @@ const TaskDetail = ({ task, historyId, context, note, today, canUp, canDown, pic
           <button type="button" onClick=${() => setEditing(true)}>編集</button>
           <button class="danger" type="button" onClick=${() => actions.remove(task)}>削除</button>`}
     </div>
-    <${AddedDate} history=${history} error=${historyError} today=${today} />
-    <div class="meta">
-      ${note.date} の ${task.line + 1} 行目${task.taskId ? ` / ID ${task.taskId}` : ''}${
-        task.blockId ? ` / ^${task.blockId}` : ''
-      }${task.duplicateId ? '（同じ ID の行が複数あります）' : ''}
+    <div class="info-row">
+      <${AddedDate} history=${history} error=${historyError} today=${today} />
+      <div class="meta" data-line-meta title=${lineMeta}>${lineMeta}</div>
     </div>
-    <div class="tag-row" data-tag-row>
-      <span class="meta">タグ</span>
-      <${TagInput} task=${task} actions=${actions} />
-      <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
-    </div>
-    <div class="move-row" data-move-row>
-      <button
-        type="button"
-        disabled=${!movable || !canUp}
-        title=${pickCount > 1 ? `選択中の ${pickCount} 件を上へ` : ''}
-        onClick=${() => actions.moveSel(task, 'up')}
-      >上へ</button>
-      <button
-        type="button"
-        disabled=${!movable || !canDown}
-        title=${pickCount > 1 ? `選択中の ${pickCount} 件を下へ` : ''}
-        onClick=${() => actions.moveSel(task, 'down')}
-      >下へ</button>
-      <span class="meta">${movable ? '行の ⋮⋮ をドラッグ、Alt+↑ / Alt+↓ でも動かせます' : '並べ替えはノート順の表示で、検索が空のときだけ使えます'}</span>
+    <div class="tag-due">
+      <div class="tag-row" data-tag-row>
+        <span class="meta">タグ</span>
+        <${TagInput} task=${task} actions=${actions} />
+        <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
+      </div>
+      <h2>期限</h2>
+      <div class="due-row">
+        <input type="date" aria-label="期限" value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
+        <button type="button" disabled=${!due || due === task.due} onClick=${() => actions.setDue(task, due)}>
+          設定
+        </button>
+        <button type="button" disabled=${!task.due} onClick=${() => actions.setDue(task, null)}>削除</button>
+      </div>
     </div>
 
-    <h2>期限</h2>
-    <div class="due-row">
-      <input type="date" aria-label="期限" value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
-      <button type="button" disabled=${!due || due === task.due} onClick=${() => actions.setDue(task, due)}>
-        設定
-      </button>
-      <button type="button" disabled=${!task.due} onClick=${() => actions.setDue(task, null)}>削除</button>
-    </div>
-
-    <h2>サブ項目</h2>
     ${task.children.length
-      ? html`<ul class="children">${task.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
-      : html`<div class="meta">なし</div>`}
+      ? html`<h2>サブ項目</h2>
+        <ul class="children">${task.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
+      : html`<div class="sec-none"><h2>サブ項目</h2><div class="meta">なし</div></div>`}
 
     <h2>作業の時系列</h2>
     <${LogForm} today=${today} onAdd=${addLog} />
     <${Timeline} history=${history} error=${historyError} log=${context?.log} onRemove=${removeLog} />
 
-    <h2>リンク先ノート</h2>
     ${task.links.length
-      ? task.links.map((l) => html`<${LinkNote} key=${l.target} link=${l} />`)
-      : html`<div class="meta">なし</div>`}
+      ? html`<h2>リンク先ノート</h2>
+        ${task.links.map((l) => html`<${LinkNote} key=${l.target} link=${l} />`)}`
+      : html`<div class="sec-none"><h2>リンク先ノート</h2><div class="meta">なし</div></div>`}
 
     <h2>コンテキスト（ローカル）</h2>
     <${ContextEditor} task=${task} context=${context} actions=${actions} />
@@ -1793,7 +1780,7 @@ const App = () => {
           moving = false;
         }
       },
-      // 詳細の「上へ」「下へ」と Alt+↑↓。複数選択中は選択中の各ブロックを 1 つずつ動かす（1 回の reorder）
+      // Alt+↑↓。複数選択中は選択中の各ブロックを 1 つずつ動かす（1 回の reorder）。端で動けないときは何もしない
       moveSel: (task, direction) => (selRef.current.picked.length > 1 ? step(direction) : actions.move(task, direction)),
       addLog: async (task, context, date, text) => {
         const next = await run(
@@ -1877,12 +1864,6 @@ const App = () => {
   selRef.current = { picked: pickedIds, visible: visible.map((t) => t.id), primaryId: selectedTask?.id ?? null };
   // 並べ替えはノート順の表示で、検索欄が空のときだけ
   const movable = view === 'note' && query.trim() === '' && !!state?.note;
-  const lastIdx = (state?.tasks.length ?? 0) - 1;
-  const selectedIdx = selectedTask ? state.tasks.indexOf(selectedTask) : -1;
-  // 複数選択中の「上へ」「下へ」は、どれか 1 つでも動けるときだけ押せる
-  const pickedIdx = multi ? multiIds.map((id) => state.tasks.findIndex((t) => t.id === id)).filter((i) => i >= 0) : [];
-  const canUp = multi ? !isIdentity(stepBlocks(lastIdx + 1, pickedIdx, 'up')) : selectedIdx > 0;
-  const canDown = multi ? !isIdentity(stepBlocks(lastIdx + 1, pickedIdx, 'down')) : selectedIdx >= 0 && selectedIdx < lastIdx;
   // 別のタスクを選んだら詳細ペインの中を先頭に戻す。1 カラム（スマホ幅）では詳細ペインまでスクロールする
   const detailRef = useRef(null);
   useEffect(() => {
@@ -2106,10 +2087,6 @@ const App = () => {
             context=${selectedTask.contextId ? state.contexts[selectedTask.contextId] : null}
             note=${note}
             today=${state.today}
-            movable=${movable}
-            canUp=${canUp}
-            canDown=${canDown}
-            pickCount=${picked.length}
             actions=${actions}
           />`
           : selectedOrphan
