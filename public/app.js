@@ -441,10 +441,10 @@ const DueInput = ({ task, actions, onDone }) => {
 const DueCell = ({ task, actions }) => {
   const [editing, setEditing] = useState(false);
   const overdue = task.group === 'overdue' && !task.checked;
-  // 完了したタスクは色分けしない（弱い文字のまま）
-  const urgency = task.checked ? '' : task.urgency ?? '';
+  // 期限まで 7 日以内（期限別の「今週」と同じ区切り）は黄にする。完了したタスクは色を付けない
+  const soon = task.group === 'week' && !task.checked;
   return html`<span
-    class=${`due${overdue ? ' overdue' : ''}${urgency ? ` due-${urgency}` : ''}${editing ? ' editing' : ''}`}
+    class=${`due${overdue ? ' overdue' : ''}${soon ? ' soon' : ''}${editing ? ' editing' : ''}`}
     data-due
     title="クリックで期限を変更"
     onClick=${(e) => {

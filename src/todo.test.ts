@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   dueGroup,
-  dueUrgency,
   editBodyLine,
   editTagsLine,
   insertIndex,
@@ -267,16 +266,4 @@ test('editTagsLine: タグを変えると照合キーが変わる。ID が無け
   assert.equal(normalizeKey(a), 'a #t');
   assert.deepEqual(parseTask(a).tags, ['t']);
   assert.equal(editTagsLine('- [ ] a [id:: k7m2qx]', ['t'], [], 'zzzzzz'), '- [ ] a #t [id:: k7m2qx]');
-});
-
-test('dueUrgency: 期限切れ / 今日〜3 日後 / 4〜14 日後 / 15 日後以降 / 期限なし', () => {
-  const today = '2026-11-30';
-  assert.equal(dueUrgency('2026-11-29', today), 'overdue');
-  assert.equal(dueUrgency('2026-11-30', today), 'near');
-  assert.equal(dueUrgency('2026-12-03', today), 'near');
-  assert.equal(dueUrgency('2026-12-04', today), 'soon');
-  assert.equal(dueUrgency('2026-12-14', today), 'soon');
-  assert.equal(dueUrgency('2026-12-15', today), 'later');
-  assert.equal(dueUrgency(null, today), 'none');
-  assert.equal(dueUrgency('2026/12/01', today), 'none');
 });

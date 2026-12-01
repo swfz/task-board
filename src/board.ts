@@ -2,10 +2,10 @@
 // 書き込みと状態の再構築は同じ直列キューで実行し、途中の状態で照合しないようにする。
 
 import type { ContextStore, TaskContext } from './context.ts';
-import type { DueGroup, DueUrgency } from './todo.ts';
+import type { DueGroup } from './todo.ts';
 import type { PastDone } from './match.ts';
 import { reconcile, topCandidates } from './match.ts';
-import { dueGroup, dueUrgency, localDate, parseTask, shiftDate, todoBlocks } from './todo.ts';
+import { dueGroup, localDate, parseTask, shiftDate, todoBlocks } from './todo.ts';
 import type { Vault } from './vault.ts';
 
 export const PAST_DONE_DAYS = 14;
@@ -28,8 +28,6 @@ export interface TaskView {
   key: string;
   due: string | null;
   group: DueGroup;
-  /** 期限の迫り具合（行の期限の色） */
-  urgency: DueUrgency;
   /** 行の `[id:: ]`。無ければ null */
   taskId: string | null;
   /** 同じ ID が 2 行以上に書かれている（先頭の行だけを ID で紐付ける） */
@@ -154,7 +152,6 @@ export class Board {
           key: t.key,
           due: t.due,
           group: dueGroup(t.due, today),
-          urgency: dueUrgency(t.due, today),
           taskId: t.taskId,
           duplicateId: false,
           blockId: t.blockId,

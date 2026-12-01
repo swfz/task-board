@@ -33,7 +33,6 @@
   --warn-weak: #3d404a;
   --danger: #ff7070; /* 赤寄りにして、期限切れのピンク（--accent-text）と見分けられるようにする。地・パネル・ホバーの上で 4.5:1 以上 */
   --danger-weak: #322a3c; /* 地に --danger を 10% 混ぜた色（--danger の文字で 5.1:1） */
-  --due-later: #61afef; /* 期限まで 15 日以上（One Dark の青） */
   /* タグのチップ（色相 --h はタグごと） */
   --chip-s: 35%;
   --chip-l: 22%;
@@ -388,15 +387,8 @@ details.group[open] > summary .group-title > span:first-child::before {
 .row .due.overdue {
   color: var(--accent-text);
 }
-/* 期限の迫り具合: 今日〜3 日後は黄、4〜14 日後は緑、15 日後以降は青（期限切れはピンク） */
-.row .due.due-near {
+.row .due.soon {
   color: var(--warn);
-}
-.row .due.due-soon {
-  color: var(--ok);
-}
-.row .due.due-later {
-  color: var(--due-later);
 }
 .badge {
   flex: 0 0 auto;
