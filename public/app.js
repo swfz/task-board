@@ -26,6 +26,7 @@ import {
   taskAfterRemove,
 } from './order.js';
 import { daysBetween, dueLabel } from './due.js';
+import { appendLink, normalizeUrl } from './link.js';
 
 const POLL_MS = 2000;
 const GROUPS = [
@@ -639,6 +640,48 @@ const LinkNote = ({ link }) => {
   </div>`;
 };
 
+/**
+ * コンテキストの本文の末尾へ URL のリンクを 1 行（`- [表示名](URL)`、表示名が空なら `- URL`）足して、その場で保存する。
+ * 本文に未保存の変更があるときは、その変更まで一緒に保存しないよう押せなくする
+ */
+const ContextLinkForm = ({ task, context, dirty, actions }) => {
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  const [sending, setSending] = useState(false);
+  const valid = normalizeUrl(url) !== null;
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!valid || dirty || sending) return;
+    const body = appendLink(context?.body ?? '', url, name);
+    if (body === null) return;
+    setSending(true);
+    const ok = await actions.saveContext(task, context, body, 'リンクを追加しました');
+    setSending(false);
+    if (ok) (setUrl(''), setName(''));
+  };
+  return html`<form class="ctx-link-form" data-ctx-link-form onSubmit=${submit}>
+    <input
+      type="url"
+      aria-label="追加するリンクの URL"
+      placeholder="https://…（議事録・Slack など）"
+      value=${url}
+      onInput=${(e) => setUrl(e.currentTarget.value)}
+    />
+    <input
+      type="text"
+      aria-label="追加するリンクの表示名"
+      placeholder="表示名（任意）"
+      value=${name}
+      onInput=${(e) => setName(e.currentTarget.value)}
+    />
+    <button
+      type="submit"
+      disabled=${sending || dirty || !valid}
+      title=${dirty ? '未保存の変更があります。保存してから追加してください' : 'コンテキストの末尾に追加して保存'}
+    >リンクを追加</button>
+  </form>`;
+};
+
 const ContextEditor = ({ task, context, actions }) => {
   const serverBody = context?.body ?? '';
   const [draft, setDraft] = useState(serverBody);
@@ -691,6 +734,7 @@ const ContextEditor = ({ task, context, actions }) => {
       <span class=${`save-state ${cls}`} data-save-state>${label}</span>
       <span class="meta">${context ? `更新 ${context.updated.slice(0, 16).replace('T', ' ')}` : '未作成'}</span>
     </div>
+    <${ContextLinkForm} task=${task} context=${context} dirty=${dirty} actions=${actions} />
   </div>`;
 };
 
@@ -1737,14 +1781,14 @@ const App = () => {
         return !!next;
       },
       // 対象の行に ID が無ければ、サーバーが保存と同時に付ける（task は行の特定用）
-      saveContext: async (task, context, body) => {
+      saveContext: async (task, context, body, okText = null) => {
         const next = await run(
           () =>
             api.post(
               '/api/context',
               context ? { id: context.id, body, task: target(task) } : { key: task.key, body, task: target(task) },
             ),
-          null,
+          okText,
         );
         return !!next;
       },

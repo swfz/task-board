@@ -107,6 +107,7 @@ button:disabled {
   cursor: default;
 }
 input[type='text'],
+input[type='url'],
 input[type='search'],
 input[type='date'],
 textarea {
@@ -758,6 +759,24 @@ body.row-resizing * {
   gap: 8px;
   margin-top: 8px;
   height: 30px;
+}
+.ctx-link-form {
+  display: flex;
+  gap: 6px;
+  height: 30px;
+  margin-top: 8px;
+}
+.ctx-link-form input[type='url'] {
+  flex: 2 1 0;
+  min-width: 0;
+}
+.ctx-link-form input[type='text'] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.ctx-link-form button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .save-state {
   display: inline-block;
