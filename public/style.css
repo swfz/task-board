@@ -671,6 +671,77 @@ body.row-resizing * {
 .children li {
   overflow-wrap: anywhere;
 }
+.ref-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ref-links li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+}
+.ref-links a {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--link);
+  text-decoration: none;
+}
+.ref-links a:hover .ref-name {
+  text-decoration: underline;
+}
+.ref-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ref-src {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+/* サービスのアイコン。色付きの角丸の略号（ブランドのロゴは使わず、色と 2 文字で見分ける） */
+.ref-icon {
+  flex: 0 0 22px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  color: #fff;
+  background: var(--border-strong);
+}
+.ref-icon.k-github {
+  background: #3b4252;
+  box-shadow: inset 0 0 0 1px #8b95a7;
+}
+.ref-icon.k-confluence {
+  background: #1868db;
+}
+.ref-icon.k-jira {
+  background: #0c66e4;
+}
+.ref-icon.k-slack {
+  background: #611f69;
+}
+.ref-icon.k-sheets {
+  background: #188038;
+}
+.ref-icon.k-gdocs {
+  background: #1a5fd0;
+}
+.ref-icon.k-slides {
+  background: #b06000;
+}
+.ref-icon.k-artifact {
+  background: #c15f3c;
+}
 .link-note {
   border: 1px solid var(--border);
   border-radius: 6px;

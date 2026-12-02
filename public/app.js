@@ -26,7 +26,7 @@ import {
   taskAfterRemove,
 } from './order.js';
 import { daysBetween, dueLabel } from './due.js';
-import { appendLink, normalizeUrl } from './link.js';
+import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
 
 const POLL_MS = 2000;
 const GROUPS = [
@@ -640,6 +640,50 @@ const LinkNote = ({ link }) => {
   </div>`;
 };
 
+// 参照リンクのアイコン（サービスごとの色付きの略号）
+const LINK_BADGE = {
+  github: 'GH',
+  confluence: 'CF',
+  jira: 'JR',
+  slack: 'SL',
+  sheets: 'SS',
+  gdocs: 'GD',
+  slides: 'GS',
+  artifact: 'AF',
+  web: '↗',
+};
+
+/**
+ * 参照リンク。サブ項目（carry-todos で繰り越されてきたものを含む）・Todo の行・コンテキスト・作業ログに書かれた URL を
+ * 1 か所にまとめ、サービスごとのアイコンを付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える
+ */
+const RefLinks = ({ task, context }) => {
+  const links = useMemo(
+    () =>
+      collectLinks([
+        { source: 'サブ項目', texts: task.children },
+        { source: 'Todo', texts: [task.body] },
+        { source: 'コンテキスト', texts: [context?.body ?? ''] },
+        { source: '作業ログ', texts: (context?.log ?? []).map((l) => l.text) },
+      ]),
+    [task.children, task.body, context?.body, context?.log],
+  );
+  if (!links.length) return html`<div class="sec-none"><h2>参照リンク</h2><div class="meta">なし</div></div>`;
+  return html`<h2>参照リンク</h2>
+    <ul class="ref-links" data-ref-links>
+      ${links.map((l) => {
+        const k = linkKind(l.url);
+        return html`<li key=${l.url}>
+          <a href=${l.url} target="_blank" rel="noopener noreferrer" title=${l.url}>
+            <span class=${`ref-icon k-${k.kind}`} title=${k.label} aria-label=${k.label}>${LINK_BADGE[k.kind]}</span>
+            <span class="ref-name">${l.name || linkTitle(l.url)}</span>
+          </a>
+          <span class="ref-src">${l.sources.join('・')}</span>
+        </li>`;
+      })}
+    </ul>`;
+};
+
 /**
  * コンテキストの本文の末尾へ URL のリンクを 1 行（`- [表示名](URL)`、表示名が空なら `- URL`）足して、その場で保存する。
  * 本文に未保存の変更があるときは、その変更まで一緒に保存しないよう押せなくする
@@ -956,6 +1000,8 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
       ? html`<h2>サブ項目</h2>
         <ul class="children">${task.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
       : html`<div class="sec-none"><h2>サブ項目</h2><div class="meta">なし</div></div>`}
+
+    <${RefLinks} task=${task} context=${context} />
 
     <h2>作業の時系列</h2>
     <${LogForm} today=${today} onAdd=${addLog} />
