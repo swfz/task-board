@@ -441,8 +441,8 @@ const DueInput = ({ task, actions, onDone }) => {
 };
 
 /**
- * 行の期限の欄。「12/05・あと3日」の形で出す（today はサーバーの日付。完了したタスクは日付だけ）。
- * 列は固定幅で、日付の部分だけが縮んで省略される（残り日数は切らない）。一覧が狭いときは CSS で日付の部分を隠す。
+ * 行の期限の欄。日付と残り日数（「2026-12-05」「あと3日」）を別の列に出し、行をまたいで揃える（today はサーバーの日付。完了したタスクは日付だけで、残り日数の列は空のまま枠を取る）。
+ * 列は固定幅で、日付の列だけが縮んで省略される（残り日数は切らない）。一覧が狭いときは CSS で日付の列を隠す。
  * クリックでその場の入力欄を重ねて出す（行の選択にはしない）。期限の無い行はホバーで「期限＋」
  */
 const DueCell = ({ task, today, actions }) => {
@@ -463,9 +463,7 @@ const DueCell = ({ task, today, actions }) => {
     }}
   >
     ${label
-      ? html`<span class="due-date">${label.date}</span>${label.rel
-        ? html`<span class="due-sep">・</span><span class="due-rel">${label.rel}</span>`
-        : null}`
+      ? html`<span class="due-date">${label.date}</span><span class="due-rel">${label.rel}</span>`
       : html`<span class="due-add" aria-hidden="true">期限＋</span>`}
     ${editing ? html`<${DueInput} task=${task} actions=${actions} onDone=${() => setEditing(false)} />` : null}
   </span>`;

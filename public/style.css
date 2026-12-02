@@ -383,11 +383,11 @@ details.group[open] > summary .group-title > span:first-child::before {
   text-decoration: line-through;
   text-decoration-color: var(--border-strong);
 }
-/* 期限の列は固定幅（表記の長さ・日付の変化で本文やボタンの位置を動かさない）。
-   108px は 12px の tabular-nums で「12/05・あと365日」（太字込みで約 102px）が収まる幅。一覧の幅で 140px / 62px に切り替える（下の @container）。
-   年付き（2027/01/05・あと34日）など収まらないときは、日付の部分だけを縮めて省略し、残り日数は切らない */
+/* 期限の列は固定幅（表記の長さ・日付の変化で本文やボタンの位置を動かさない）。中は「日付」と「残り日数」の 2 列に分け、行をまたいで縦に揃える。
+   残り日数の列は 62px 固定（12px 太字の「あと365日」「337日超過」が収まる幅）で左揃え。日付の列は残りの幅（72px。YYYY-MM-DD は約 66px）で右揃えにする。
+   一覧が狭いときは 62px に切り替える（下の @container） */
 .row .due {
-  flex: 0 0 108px;
+  flex: 0 0 140px;
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -398,34 +398,34 @@ details.group[open] > summary .group-title > span:first-child::before {
   font-variant-numeric: tabular-nums;
 }
 .row .due-date {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  text-align: right;
 }
-.row .due-sep,
+/* 完了したタスク・日付として読めない期限は残り日数が空だが、枠は取ったままにして日付の列の位置を揃える */
 .row .due-rel {
-  flex: 0 0 auto;
-}
-.row .due-rel {
+  flex: 0 0 62px;
+  margin-left: 6px;
+  text-align: left;
   font-weight: 600;
 }
-/* 一覧が広いとき（既定の幅で 1400px 前後の横長の画面、縦長のタブレットなど）は、年付きの最長の表記
-   「2027/01/05・あと365日」（太字込みで約 135px）まで収まる 140px にする */
-@container task-list (min-width: 600px) {
-  .row .due {
-    flex-basis: 140px;
-  }
-}
-/* 一覧が狭いとき（最小幅 360px・縦長のスマホ幅など）は日付を省き、残り日数だけにして列を細くする（完全な日付は title に出る）。
+/* 一覧が狭いとき（最小幅 360px・縦長のスマホ幅など）は日付の列を省き、残り日数の列だけにする（完全な日付は title に出る）。
    完了したタスク・日付として読めない期限は残り日数が無いので、日付をそのまま出す（収まらなければ省略） */
 @container task-list (max-width: 479px) {
   .row .due {
     flex-basis: 62px;
   }
   .row .due.has-rel .due-date,
-  .row .due.has-rel .due-sep {
+  .row .due:not(.has-rel) .due-rel {
     display: none;
+  }
+  .row .due-rel {
+    margin-left: 0;
+  }
+  .row .due:not(.has-rel) .due-date {
+    text-align: left;
   }
 }
 .row .due.overdue {
