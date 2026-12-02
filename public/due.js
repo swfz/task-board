@@ -41,6 +41,12 @@ export const dueLabel = (due, today, checked) => {
   return { date, rel, text: rel ? `${date}・${rel}` : date, title: rel ? `${due}（${rel}）` : due };
 };
 
+/** 期限が今日か明日か（行・詳細・件数をオレンジにする区切り） */
+export const isNearDue = (due, today) => {
+  const n = daysBetween(today, due);
+  return n === 0 || n === 1;
+};
+
 /**
  * 一覧の上に出す件数。まだやっていないタスク（完了 x / X と取り消し - を除く）のうち、
  * - overdue: 期限を過ぎたもの

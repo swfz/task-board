@@ -31,6 +31,7 @@
   --ok-weak: #30434c;
   --warn: #e5c07b;
   --warn-weak: #3d404a;
+  --near: #ff9e4a; /* 期限が今日・明日（オレンジ）。期限切れのピンク・7 日以内の黄と見分ける。地・パネルの上で 4.5:1 以上 */
   --danger: #ff7070; /* 赤寄りにして、期限切れのピンク（--accent-text）と見分けられるようにする。地・パネル・ホバーの上で 4.5:1 以上 */
   --danger-weak: #322a3c; /* 地に --danger を 10% 混ぜた色（--danger の文字で 5.1:1） */
   /* タグのチップ（色相 --h はタグごと） */
@@ -331,6 +332,9 @@ body.col-resizing * {
 .due-summary-item.soon {
   color: var(--warn);
 }
+.due-summary-item.near {
+  color: var(--near);
+}
 .add-form {
   display: flex;
   gap: 6px;
@@ -461,6 +465,9 @@ details.group[open] > summary .group-title > span:first-child::before {
 }
 .row .due.soon {
   color: var(--warn);
+}
+.row .due.near {
+  color: var(--near);
 }
 .badge {
   flex: 0 0 auto;
@@ -677,6 +684,9 @@ body.row-resizing * {
 }
 .due-rel-detail.soon {
   color: var(--warn);
+}
+.due-rel-detail.near {
+  color: var(--near);
 }
 /* 横長では期限の行が折り返せる。詳細ペインが最小幅（360px）でも枠の分で「削除」が 2 行目に落ちないよう、
    折り返しの判定に枠の幅を入れず（flex-basis 0）、空いている幅を 60px まで取る。幅は空き幅だけで決まり、中身では変わらない */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { daysBetween, dueLabel, dueSummary, relativeDays } from '../public/due.js';
+import { daysBetween, dueLabel, dueSummary, isNearDue, relativeDays } from '../public/due.js';
 import { dueGroup } from './todo.ts';
 
 const TODAY = '2026-12-02';
@@ -54,6 +54,15 @@ test('dueLabel: 日付として読めない期限は書かれたまま出し、�
   for (const due of ['2026-02-31', '2026-13-01', '来週', '2026/12/05']) {
     assert.deepEqual(dueLabel(due, TODAY, false), { date: due, rel: '', text: due, title: due });
   }
+});
+
+test('isNearDue: 今日と明日だけ', () => {
+  assert.equal(isNearDue('2026-12-01', TODAY), false);
+  assert.equal(isNearDue('2026-12-02', TODAY), true);
+  assert.equal(isNearDue('2026-12-03', TODAY), true);
+  assert.equal(isNearDue('2026-12-04', TODAY), false);
+  assert.equal(isNearDue(null, TODAY), false);
+  assert.equal(isNearDue('2026-02-31', TODAY), false);
 });
 
 test('daysBetween / relativeDays', () => {

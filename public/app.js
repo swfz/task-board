@@ -25,7 +25,7 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
-import { daysBetween, dueLabel, dueSummary } from './due.js';
+import { daysBetween, dueLabel, dueSummary, isNearDue } from './due.js';
 import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
 import { LINK_ICONS } from './link-icons.js';
 
@@ -450,9 +450,11 @@ const DueCell = ({ task, today, actions }) => {
   const overdue = task.group === 'overdue' && !task.checked;
   // 期限まで 7 日以内（期限別の「今週」と同じ区切り）は黄にする。完了したタスクは色を付けない
   const soon = task.group === 'week' && !task.checked;
+  // 期限が今日・明日のものはオレンジ（黄の中でも差し迫ったものを見分ける）
+  const near = soon && isNearDue(task.due, today);
   const label = dueLabel(task.due, today, task.checked);
   return html`<span
-    class=${`due${overdue ? ' overdue' : ''}${soon ? ' soon' : ''}${label?.rel ? ' has-rel' : ''}${editing ? ' editing' : ''}`}
+    class=${`due${overdue ? ' overdue' : ''}${soon ? ' soon' : ''}${near ? ' near' : ''}${label?.rel ? ' has-rel' : ''}${editing ? ' editing' : ''}`}
     data-due
     title=${label ? `${label.title}\nクリックで期限を変更` : 'クリックで期限を変更'}
     onClick=${(e) => {
@@ -585,8 +587,8 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions }) =>
  */
 const SUMMARY_ITEMS = [
   { key: 'overdue', label: '超過', cls: 'overdue', title: '期限を過ぎた未完了のタスク' },
-  { key: 'today', label: '今日', cls: 'soon', title: '期限が今日の未完了のタスク' },
-  { key: 'tomorrow', label: '明日', cls: 'soon', title: '期限が明日の未完了のタスク' },
+  { key: 'today', label: '今日', cls: 'near', title: '期限が今日の未完了のタスク' },
+  { key: 'tomorrow', label: '明日', cls: 'near', title: '期限が明日の未完了のタスク' },
   { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日・明日の分を含む。期限別の「今週」と同じ）' },
 ];
 const DueSummaryBar = ({ tasks, today }) => {
@@ -1015,7 +1017,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
       <div class="due-row">
         <input type="date" aria-label="期限" value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
         <span
-          class=${`due-rel-detail${task.checked ? '' : task.group === 'overdue' ? ' overdue' : task.group === 'week' ? ' soon' : ''}`}
+          class=${`due-rel-detail${task.checked ? '' : task.group === 'overdue' ? ' overdue' : task.group === 'week' ? (isNearDue(task.due, today) ? ' near' : ' soon') : ''}`}
           data-due-rel
         >${dueLabel(task.due, today, task.checked)?.rel ?? ''}</span>
         <button type="button" disabled=${!due || due === task.due} onClick=${() => actions.setDue(task, due)}>
