@@ -25,7 +25,7 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
-import { daysBetween, dueLabel, dueSummary, isNearDue } from './due.js';
+import { daysBetween, dueLabel, dueSummary, isNearDue, matchesDueFilter } from './due.js';
 import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
 import { LINK_ICONS } from './link-icons.js';
 
@@ -368,7 +368,8 @@ const mergeState = (prev, next) => {
   }
   const orphans = sameJson(prev.orphans, next.orphans) ? prev.orphans : next.orphans;
   const duplicateIds = sameJson(prev.duplicateIds, next.duplicateIds) ? prev.duplicateIds : next.duplicateIds;
-  return { ...next, tasks, contexts, orphans, duplicateIds };
+  const done = sameJson(prev.done, next.done) ? prev.done : next.done;
+  return { ...next, tasks, contexts, orphans, duplicateIds, done };
 };
 
 /** props が浅く同じなら再描画しない（preact/compat の memo の代わり） */
@@ -591,20 +592,53 @@ const SUMMARY_ITEMS = [
   { key: 'tomorrow', label: '明日', cls: 'near', title: '期限が明日の未完了のタスク' },
   { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日・明日の分を含む。期限別の「今週」と同じ）' },
 ];
-const DueSummaryBar = ({ tasks, today }) => {
+/**
+ * 完了の実績。今日と直近 7 日の完了の件数と、直近 14 日の日ごとの件数の小さな棒グラフ（右端が今日）。
+ * 棒は一番多い日を 100% にした高さで、0 件の日も細い線を出して日の並びが分かるようにする
+ */
+const DoneStatsView = ({ done }) => {
+  const max = done ? Math.max(1, ...done.days.map((d) => d.count)) : 1;
+  return html`<span class="done-stats" data-done-stats>
+    <span class="due-summary-item done" title="今日完了にしたタスク" data-done="today">
+      <span class="due-summary-label">今日完了</span>
+      <span class="due-summary-count">${done ? done.today : '–'}</span>
+    </span>
+    <span class="due-summary-item done" title="今日を含む直近 7 日に完了にしたタスク" data-done="week">
+      <span class="due-summary-label">7日間</span>
+      <span class="due-summary-count">${done ? done.week : '–'}</span>
+    </span>
+    <span class="done-bars" aria-hidden="true">
+      ${(done?.days ?? []).map(
+        (d, i, all) => html`<span
+          key=${d.date}
+          class=${`done-bar${d.count ? '' : ' zero'}${i === all.length - 1 ? ' today' : ''}`}
+          style=${`height: ${d.count ? Math.max(15, Math.round((d.count / max) * 100)) : 8}%`}
+          title=${`${d.date.slice(5).replace('-', '/')} ${d.count} 件完了`}
+        ></span>`,
+      )}
+    </span>
+  </span>`;
+};
+
+/** 件数はボタンで、押すとその区分のタスクだけに一覧を絞る（もう一度押すと解除）。filter は選んでいる区分か null */
+const DueSummaryBar = ({ tasks, today, done, filter, onFilter }) => {
   const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);
   return html`<div class="due-summary" data-due-summary>
     ${SUMMARY_ITEMS.map(
-      (it) => html`<span
+      (it) => html`<button
+        type="button"
         key=${it.key}
-        class=${`due-summary-item${s && s[it.key] > 0 ? ` ${it.cls}` : ''}`}
+        class=${`due-summary-item${s && s[it.key] > 0 ? ` ${it.cls}` : ''}${filter === it.key ? ' active' : ''}`}
         data-summary=${it.key}
-        title=${it.title}
+        aria-pressed=${filter === it.key}
+        title=${`${it.title}\nクリックで${filter === it.key ? '絞り込みを解除' : 'このタスクだけに絞り込む'}`}
+        onClick=${() => onFilter(filter === it.key ? null : it.key)}
       >
         <span class="due-summary-label">${it.label}</span>
         <span class="due-summary-count">${s ? s[it.key] : '–'}</span>
-      </span>`,
+      </button>`,
     )}
+    <${DoneStatsView} done=${done} />
   </div>`;
 };
 
@@ -1490,6 +1524,8 @@ const App = () => {
   // actions から今の選択と表示順を読むための ref（actions は 1 度だけ作るので、render の値を直接は読めない）
   const selRef = useRef({ picked: [], visible: [], primaryId: null });
   const [query, setQuery] = useState('');
+  // 一覧の上の件数を押して選んだ期限の区分（'overdue' / 'today' / 'tomorrow' / 'week'）。検索と同時に効く
+  const [dueFilter, setDueFilter] = useState(null);
   const [view, setViewState] = useState(loadView);
   const setView = useCallback((v) => {
     setViewState(v);
@@ -1777,7 +1813,7 @@ const App = () => {
       },
       /**
        * 選択中のタスクを削除する（「N 件選択中」の「削除」と Delete キー）。
-       * 対象は選択中のうち、画面に見えている行（selRef の visible。検索で隠れている行は除く）にあるもの。0 件なら何もしない。
+       * 対象は選択中のうち、画面に見えている行（selRef の visible。検索や件数の絞り込みで隠れている行は除く）にあるもの。0 件なら何もしない。
        * 隠れている選択が無く 1 件なら詳細の「削除」と同じ。それ以外はまとめて削除し、確認は 1 回で、消した後は複数選択と詳細ペインの選択を外す
        */
       removePicked: async () => {
@@ -1798,7 +1834,7 @@ const App = () => {
         const childCount = tasks.reduce((n, t) => n + t.children.length, 0);
         const extra = [
           childCount ? `\n（サブ項目 計 ${childCount} 行も一緒に消えます）` : '',
-          hidden ? `\n（検索で隠れている ${hidden} 件は削除しません）` : '',
+          hidden ? `\n（絞り込みで隠れている ${hidden} 件は削除しません）` : '',
         ].join('');
         if (!window.confirm(`選択中の ${tasks.length} 件のタスクをノートから削除しますか？${extra}\n\n${list.join('\n')}`)) return false;
         const next = await run(
@@ -1954,11 +1990,12 @@ const App = () => {
   const filtered = useMemo(() => {
     if (!state) return [];
     const q = query.trim().toLowerCase();
-    if (!q) return state.tasks;
+    if (!q && !dueFilter) return state.tasks;
     return state.tasks.filter((t) =>
-      [t.body, ...t.children, ...t.tags.map((x) => `#${x}`)].some((s) => s.toLowerCase().includes(q))
+      (!dueFilter || matchesDueFilter(t, dueFilter, state.today)) &&
+      (!q || [t.body, ...t.children, ...t.tags.map((x) => `#${x}`)].some((s) => s.toLowerCase().includes(q)))
     );
-  }, [state?.tasks, query]);
+  }, [state?.tasks, state?.today, query, dueFilter]);
 
   const grouped = useMemo(() => {
     const g = { overdue: [], week: [], later: [], none: [], done: [] };
@@ -1993,8 +2030,8 @@ const App = () => {
     ? filtered
     : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
   selRef.current = { picked: pickedIds, visible: visible.map((t) => t.id), primaryId: selectedTask?.id ?? null };
-  // 並べ替えはノート順の表示で、検索欄が空のときだけ
-  const movable = view === 'note' && query.trim() === '' && !!state?.note;
+  // 並べ替えはノート順の表示で、検索欄が空で件数の絞り込みも無いときだけ
+  const movable = view === 'note' && query.trim() === '' && !dueFilter && !!state?.note;
   // 別のタスクを選んだら詳細ペインの中を先頭に戻す。1 カラム（スマホ幅）では詳細ペインまでスクロールする
   const detailRef = useRef(null);
   useEffect(() => {
@@ -2116,7 +2153,7 @@ const App = () => {
       ref=${mainRef}
     >
       <div class="panel list-panel" data-list ref=${listRef}>
-        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} />
+        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} done=${state?.done} filter=${dueFilter} onFilter=${setDueFilter} />
         <${AddForm} actions=${actions} disabled=${busy || !note} />
         <div class="view-switch" role="tablist" aria-label="一覧の表示">
           ${VIEWS.map((v) =>

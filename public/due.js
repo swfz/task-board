@@ -47,6 +47,25 @@ export const isNearDue = (due, today) => {
   return n === 0 || n === 1;
 };
 
+export const DUE_FILTERS = ['overdue', 'today', 'tomorrow', 'week'];
+
+/** タスクが件数の区分（DUE_FILTERS のどれか）に入るか。件数のクリックでの絞り込みと dueSummary で同じ判定を使う */
+export const matchesDueFilter = (t, filter, today) => {
+  if (t.checked || t.status === '-') return false;
+  switch (filter) {
+    case 'overdue':
+      return t.group === 'overdue';
+    case 'week':
+      return t.group === 'week';
+    case 'today':
+      return t.group === 'week' && daysBetween(today, t.due) === 0;
+    case 'tomorrow':
+      return t.group === 'week' && daysBetween(today, t.due) === 1;
+    default:
+      return false;
+  }
+};
+
 /**
  * 一覧の上に出す件数。まだやっていないタスク（完了 x / X と取り消し - を除く）のうち、
  * - overdue: 期限を過ぎたもの
@@ -57,14 +76,6 @@ export const isNearDue = (due, today) => {
  */
 export const dueSummary = (tasks, today) => {
   const s = { overdue: 0, today: 0, tomorrow: 0, week: 0 };
-  for (const t of tasks ?? []) {
-    if (t.checked || t.status === '-') continue;
-    if (t.group === 'overdue') s.overdue++;
-    else if (t.group === 'week') {
-      s.week++;
-      if (t.due === today) s.today++;
-      else if (daysBetween(today, t.due) === 1) s.tomorrow++;
-    }
-  }
+  for (const t of tasks ?? []) for (const f of DUE_FILTERS) if (matchesDueFilter(t, f, today)) s[f]++;
   return s;
 };

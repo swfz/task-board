@@ -7,6 +7,8 @@ import type { PastDone } from './match.ts';
 import { reconcile, topCandidates } from './match.ts';
 import { dueGroup, localDate, parseTask, shiftDate, todoBlocks } from './todo.ts';
 import type { Vault } from './vault.ts';
+import type { DoneStats } from './stats.ts';
+import { DONE_DAYS, DONE_LOOKBACK_DAYS, doneStats } from './stats.ts';
 
 export const PAST_DONE_DAYS = 14;
 const LINK_CACHE_MS = 30_000;
@@ -59,6 +61,8 @@ export interface BoardState {
   missingIds: number;
   /** 2 行以上に書かれている ID */
   duplicateIds: string[];
+  /** 日ごとの完了の件数（一覧の上の件数の行に出す） */
+  done: DoneStats;
 }
 
 /** 照合でコンテキストが付きうる行か（同じキーの先頭の行、または行の ID の先頭の行） */
@@ -126,6 +130,27 @@ export class Board {
       }
     }
     return { keys, ids };
+  }
+
+  /**
+   * 直近 DONE_DAYS 日の完了の件数。それより DONE_LOOKBACK_DAYS 日前から読む（期間の前に完了済みの行を数えないため）。
+   * readNote は mtime が同じ間はキャッシュを返すので、毎回の再構築で読み直しても重くない
+   */
+  private async doneStats(today: string): Promise<DoneStats> {
+    const from = shiftDate(today, -(DONE_DAYS - 1 + DONE_LOOKBACK_DAYS));
+    const dates = (await this.vault.listDates()).filter((d) => d >= from && d <= today);
+    const notes = [];
+    for (const d of dates) {
+      const note = await this.vault.readNote(d);
+      notes.push({
+        date: d,
+        tasks: todoBlocks(note.lines).map((b) => {
+          const t = parseTask(b.raw);
+          return { status: t.status, key: t.key, taskId: t.taskId };
+        }),
+      });
+    }
+    return doneStats(notes, today);
   }
 
   /** 直列キューの中から呼ぶこと */
@@ -227,6 +252,7 @@ export class Board {
       unresolvedLinks: tasks.reduce((n, t) => n + t.links.filter((l) => !l.path).length, 0),
       missingIds: tasks.filter((t) => !t.taskId).length,
       duplicateIds: result.duplicateIds,
+      done: await this.doneStats(today),
     };
     const json = JSON.stringify(body);
     if (json !== this.lastJson || !this.state) {
