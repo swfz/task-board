@@ -1,4 +1,4 @@
-# obsidian-task-board
+# task-board
 
 Obsidian のデイリーノートにある Todo を Web 画面で見て操作し、タスクごとにローカル専用の「背景・コンテキスト」を付けられる小さなローカル Web アプリ。
 
@@ -19,6 +19,7 @@ Node.js 26 以上（TypeScript は Node 標準の型ストリップで直接実�
 
 ```sh
 pnpm install
+cp .env.example .env   # OBSIDIAN_VAULT に自分の Vault のルートを書く
 pnpm start          # http://127.0.0.1:48731/
 pnpm test           # 単体テスト（node --test）
 pnpm typecheck      # tsc --noEmit
@@ -35,9 +36,11 @@ OBSIDIAN_VAULT=/tmp/tb/vault TASK_CONTEXT_DIR=/tmp/tb/contexts TASK_BOARD_BACKUP
 
 ## 環境変数
 
+`pnpm start` / `assign-ids` / `import-retro` は、リポジトリ直下に `.env` があれば読み込む（`.env.example` を複製して使う）。シェルで設定した環境変数のほうが優先される。
+
 | 変数 | 既定値 | 内容 |
 | --- | --- | --- |
-| `OBSIDIAN_VAULT` | `/path/to/obsidian-vault` | Vault のルート。デイリーノートは `daily_note/YYYY-MM-DD.md` |
+| `OBSIDIAN_VAULT` | （必須） | Vault のルート。デイリーノートは `daily_note/YYYY-MM-DD.md`。未設定なら起動しない |
 | `TASK_CONTEXT_DIR` | `~/.local/share/task-context` | コンテキストの保存先（1 タスク 1 ファイル） |
 | `TASK_BOARD_BACKUP_DIR` | `~/tmp/task-board` | ノートへ書き込む前のバックアップ先（`<date>.<timestamp>.md`）。`import-retro` はコンテキストを `contexts-<timestamp>/` に取る |
 | `RETRO_DIR` | `~/tmp/retrospectives` | `import-retro` が読む振り返り材料のディレクトリ |

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { BoardState } from './board.ts';
 import { Board, isBindable } from './board.ts';
 import { ContextStore, ID_RE, InvalidLogError, LOG_ID_RE, LogFormatError, newLogEntry } from './context.ts';
+import { vaultRoot } from './env.ts';
 import { HistoryService } from './history.ts';
 import { applyLineEdit } from './line-edit.ts';
 import { contextToFollow } from './match.ts';
@@ -31,7 +32,7 @@ import { assertPermutation, ConflictError, NotFoundError, planTaskIds, Vault } f
 
 const env = process.env;
 const CONFIG = {
-  vault: env.OBSIDIAN_VAULT ?? '/path/to/obsidian-vault',
+  vault: vaultRoot(env),
   contextDir: env.TASK_CONTEXT_DIR ?? join(homedir(), '.local/share/task-context'),
   backupDir: env.TASK_BOARD_BACKUP_DIR ?? join(homedir(), 'tmp/task-board'),
   port: Number(env.PORT ?? 48731),

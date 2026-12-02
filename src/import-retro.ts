@@ -23,6 +23,7 @@ import { parseArgs } from 'node:util';
 import type { TaskContext, WorkLogEntry } from './context.ts';
 import type { ActionItem, ExcludedItem, RetroFile, UpdateItem } from './retro.ts';
 import { ContextStore, newId, newLogEntry, parse as parseContext, serialize } from './context.ts';
+import { vaultRoot } from './env.ts';
 import { similarity } from './match.ts';
 import { meetingOf, parseRetro, parseRetroName } from './retro.ts';
 import { DATE_RE, localDate, normalizeKey, parseTask, shiftDate, todoBlocks } from './todo.ts';
@@ -558,7 +559,7 @@ const main = async (): Promise<void> => {
   }
   const env = process.env;
   const backupRoot = env.TASK_BOARD_BACKUP_DIR ?? join(homedir(), 'tmp/task-board');
-  const vault = new Vault(env.OBSIDIAN_VAULT ?? '/path/to/obsidian-vault', backupRoot);
+  const vault = new Vault(vaultRoot(env), backupRoot);
   const store = new ContextStore(env.TASK_CONTEXT_DIR ?? join(homedir(), '.local/share/task-context'));
   const retroDir = env.RETRO_DIR ?? join(homedir(), 'tmp/retrospectives');
   console.log(`vault: ${vault.root}`);

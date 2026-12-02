@@ -17,6 +17,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ContextStore } from './context.ts';
+import { vaultRoot } from './env.ts';
 import { taskIdGenerator } from './taskid.ts';
 import type { BackfillPlan, BackfillResult } from './backfill.ts';
 import { applyBackfill, formatBackfill, planBackfill } from './backfill.ts';
@@ -87,7 +88,7 @@ const main = async (): Promise<void> => {
   }
   const env = process.env;
   const vault = new Vault(
-    env.OBSIDIAN_VAULT ?? '/path/to/obsidian-vault',
+    vaultRoot(env),
     env.TASK_BOARD_BACKUP_DIR ?? join(homedir(), 'tmp/task-board'),
   );
   const store = new ContextStore(env.TASK_CONTEXT_DIR ?? join(homedir(), '.local/share/task-context'));

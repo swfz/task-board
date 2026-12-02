@@ -1,5 +1,5 @@
 {
-  "name": "obsidian-task-board",
+  "name": "task-board",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.23.0",
@@ -7,9 +7,9 @@
     "node": ">=26"
   },
   "scripts": {
-    "start": "node src/server.ts",
-    "assign-ids": "node src/assign-ids.ts",
-    "import-retro": "node src/import-retro.ts",
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "assign-ids": "node --env-file-if-exists=.env src/assign-ids.ts",
+    "import-retro": "node --env-file-if-exists=.env src/import-retro.ts",
     "test": "node --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
