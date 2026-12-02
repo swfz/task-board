@@ -25,6 +25,7 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
+import { daysBetween, dueLabel } from './due.js';
 
 const POLL_MS = 2000;
 const GROUPS = [
@@ -437,16 +438,21 @@ const DueInput = ({ task, actions, onDone }) => {
   />`;
 };
 
-/** 行の期限の欄。クリックでその場の入力欄を重ねて出す（行の選択にはしない）。期限の無い行はホバーで「期限＋」 */
-const DueCell = ({ task, actions }) => {
+/**
+ * 行の期限の欄。「12/05・あと3日」の形で出す（today はサーバーの日付。完了したタスクは日付だけ）。
+ * 列は固定幅で、日付の部分だけが縮んで省略される（残り日数は切らない）。一覧が狭いときは CSS で日付の部分を隠す。
+ * クリックでその場の入力欄を重ねて出す（行の選択にはしない）。期限の無い行はホバーで「期限＋」
+ */
+const DueCell = ({ task, today, actions }) => {
   const [editing, setEditing] = useState(false);
   const overdue = task.group === 'overdue' && !task.checked;
   // 期限まで 7 日以内（期限別の「今週」と同じ区切り）は黄にする。完了したタスクは色を付けない
   const soon = task.group === 'week' && !task.checked;
+  const label = dueLabel(task.due, today, task.checked);
   return html`<span
-    class=${`due${overdue ? ' overdue' : ''}${soon ? ' soon' : ''}${editing ? ' editing' : ''}`}
+    class=${`due${overdue ? ' overdue' : ''}${soon ? ' soon' : ''}${label?.rel ? ' has-rel' : ''}${editing ? ' editing' : ''}`}
     data-due
-    title="クリックで期限を変更"
+    title=${label ? `${label.title}\nクリックで期限を変更` : 'クリックで期限を変更'}
     onClick=${(e) => {
       // 修飾キー付きなら行の選択に回す。ただし編集中の入力欄の中のクリックは従来どおり行に伝えない
       if (withModifier(e) && !editing) return;
@@ -454,13 +460,17 @@ const DueCell = ({ task, actions }) => {
       setEditing(true);
     }}
   >
-    ${task.due ?? html`<span class="due-add" aria-hidden="true">期限＋</span>`}
+    ${label
+      ? html`<span class="due-date">${label.date}</span>${label.rel
+        ? html`<span class="due-sep">・</span><span class="due-rel">${label.rel}</span>`
+        : null}`
+      : html`<span class="due-add" aria-hidden="true">期限＋</span>`}
     ${editing ? html`<${DueInput} task=${task} actions=${actions} onDone=${() => setEditing(false)} />` : null}
   </span>`;
 };
 
 class TaskRow extends Pure {
-  render({ task, selected, hasContext, actions, movable = false, dragging = false, tagOpen = false }) {
+  render({ task, today, selected, hasContext, actions, movable = false, dragging = false, tagOpen = false }) {
     const unresolved = task.links.some((l) => !l.path);
     const linkClass = task.links.length === 0 ? 'off' : unresolved ? 'unresolved' : 'link';
     return html`<div
@@ -516,7 +526,7 @@ class TaskRow extends Pure {
         >＋</button>
         ${tagOpen ? html`<${TagPopover} task=${task} actions=${actions} />` : null}
       </span>
-      <${DueCell} task=${task} actions=${actions} />
+      <${DueCell} task=${task} today=${today} actions=${actions} />
       <span class="row-del-wrap">
         <button
           type="button"
@@ -560,6 +570,7 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions }) =>
         html`<${TaskRow}
           key=${t.id}
           task=${t}
+          today=${state.today}
           selected=${pickedSet.has(t.id)}
           hasContext=${!!(t.contextId && state.contexts[t.contextId])}
           actions=${actions}
@@ -687,11 +698,6 @@ const ContextEditor = ({ task, context, actions }) => {
 
 const STATUS_LABEL = { ' ': '未着手', '/': '進行中', x: '完了', X: '完了', '-': '取り消し' };
 const statusLabel = (c) => STATUS_LABEL[c] ?? `[${c}]`;
-
-const daysBetween = (from, to) => {
-  const t = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
-  return Math.round((t(to) - t(from)) / 86400000);
-};
 
 const eventText = (e) => {
   switch (e.type) {
@@ -891,6 +897,10 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
       <h2>期限</h2>
       <div class="due-row">
         <input type="date" aria-label="期限" value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
+        <span
+          class=${`due-rel-detail${task.checked ? '' : task.group === 'overdue' ? ' overdue' : task.group === 'week' ? ' soon' : ''}`}
+          data-due-rel
+        >${dueLabel(task.due, today, task.checked)?.rel ?? ''}</span>
         <button type="button" disabled=${!due || due === task.due} onClick=${() => actions.setDue(task, due)}>
           設定
         </button>
@@ -2020,6 +2030,7 @@ const App = () => {
                   html`<${TaskRow}
                     key=${t.id}
                     task=${t}
+                    today=${state.today}
                     selected=${pickedSet.has(t.id)}
                     hasContext=${!!(t.contextId && state.contexts[t.contextId])}
                     actions=${actions}
@@ -2048,6 +2059,7 @@ const App = () => {
             html`<${TaskRow}
               key=${t.id}
               task=${t}
+              today=${state.today}
               selected=${pickedSet.has(t.id)}
               hasContext=${!!(t.contextId && state.contexts[t.contextId])}
               actions=${actions}
