@@ -368,7 +368,8 @@ const mergeState = (prev, next) => {
   }
   const orphans = sameJson(prev.orphans, next.orphans) ? prev.orphans : next.orphans;
   const duplicateIds = sameJson(prev.duplicateIds, next.duplicateIds) ? prev.duplicateIds : next.duplicateIds;
-  return { ...next, tasks, contexts, orphans, duplicateIds };
+  const done = sameJson(prev.done, next.done) ? prev.done : next.done;
+  return { ...next, tasks, contexts, orphans, duplicateIds, done };
 };
 
 /** props が浅く同じなら再描画しない（preact/compat の memo の代わり） */
@@ -591,7 +592,35 @@ const SUMMARY_ITEMS = [
   { key: 'tomorrow', label: '明日', cls: 'near', title: '期限が明日の未完了のタスク' },
   { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日・明日の分を含む。期限別の「今週」と同じ）' },
 ];
-const DueSummaryBar = ({ tasks, today }) => {
+/**
+ * 完了の実績。今日と直近 7 日の完了の件数と、直近 14 日の日ごとの件数の小さな棒グラフ（右端が今日）。
+ * 棒は一番多い日を 100% にした高さで、0 件の日も細い線を出して日の並びが分かるようにする
+ */
+const DoneStatsView = ({ done }) => {
+  const max = done ? Math.max(1, ...done.days.map((d) => d.count)) : 1;
+  return html`<span class="done-stats" data-done-stats>
+    <span class="due-summary-item done" title="今日完了にしたタスク" data-done="today">
+      <span class="due-summary-label">今日完了</span>
+      <span class="due-summary-count">${done ? done.today : '–'}</span>
+    </span>
+    <span class="due-summary-item done" title="今日を含む直近 7 日に完了にしたタスク" data-done="week">
+      <span class="due-summary-label">7日間</span>
+      <span class="due-summary-count">${done ? done.week : '–'}</span>
+    </span>
+    <span class="done-bars" aria-hidden="true">
+      ${(done?.days ?? []).map(
+        (d, i, all) => html`<span
+          key=${d.date}
+          class=${`done-bar${d.count ? '' : ' zero'}${i === all.length - 1 ? ' today' : ''}`}
+          style=${`height: ${d.count ? Math.max(15, Math.round((d.count / max) * 100)) : 8}%`}
+          title=${`${d.date.slice(5).replace('-', '/')} ${d.count} 件完了`}
+        ></span>`,
+      )}
+    </span>
+  </span>`;
+};
+
+const DueSummaryBar = ({ tasks, today, done }) => {
   const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);
   return html`<div class="due-summary" data-due-summary>
     ${SUMMARY_ITEMS.map(
@@ -605,6 +634,7 @@ const DueSummaryBar = ({ tasks, today }) => {
         <span class="due-summary-count">${s ? s[it.key] : '–'}</span>
       </span>`,
     )}
+    <${DoneStatsView} done=${done} />
   </div>`;
 };
 
@@ -2116,7 +2146,7 @@ const App = () => {
       ref=${mainRef}
     >
       <div class="panel list-panel" data-list ref=${listRef}>
-        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} />
+        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} done=${state?.done} />
         <${AddForm} actions=${actions} disabled=${busy || !note} />
         <div class="view-switch" role="tablist" aria-label="一覧の表示">
           ${VIEWS.map((v) =>
