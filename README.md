@@ -411,7 +411,8 @@ retrospective スキルが出したアクションアイテムは、先頭の行
 - 集める先: サブ項目・Todo の行の本文・コンテキストの本文・作業ログ。Markdown のリンク（`[表示名](URL)`、`[表示名](<URL>)`）と裸の URL を拾う（裸の URL は ASCII の範囲だけを拾い、直後に続く日本語や全角の括弧・句読点で切る）。http / https 以外（`obsidian://` など）と `[[Wiki リンク]]` は拾わない（Wiki リンクは「リンク先ノート」に出る）
 - 同じ URL は 1 行にまとめ、どこに書かれていたか（「サブ項目・コンテキスト」など）を右に添える。並びは最初に出た順（サブ項目 → Todo → コンテキスト → 作業ログ）
 - 表示名は Markdown のリンクの表示名。無ければ GitHub の PR / Issue は `owner/repo#123`、それ以外はホストとパス
-- サービスごとに色付きの略号のアイコンを付ける: GitHub（GH）、Confluence（CF。`*.atlassian.net/wiki`）、Jira（JR。それ以外の `*.atlassian.net`）、Slack（SL）、スプレッドシート（SS）、Google ドキュメント（GD）、スライド（GS）、Claude Artifact（AF。`claude.ai` の `/artifact/` `/artifacts/` を含むパス）。それ以外は ↗
+- サービスごとにロゴのアイコンを付ける: GitHub、Confluence（`*.atlassian.net/wiki`）、Jira（それ以外の `*.atlassian.net`）、Slack、スプレッドシート、Google ドキュメント、スライド、Claude Artifact（`claude.ai` の `/artifact/` `/artifacts/` を含むパス）。それ以外はリンクの図形。アイコンの上にマウスを置くとサービス名が出る
+    - アイコンの SVG は `public/link-icons.js` に持つ（外部へは取りに行かない）。出どころは [Simple Icons](https://simpleicons.org/) 16.37.0（CC0 1.0）と、Simple Icons に無い Slack・リンクの図形は [Bootstrap Icons](https://icons.getbootstrap.com/) 1.13.2（MIT License）。色はダークテーマの地で見えるよう、GitHub は文字色、Confluence・Jira は明るい青にしている
 - 抽出と見分けは `public/link.js` の純関数（`extractLinks` / `collectLinks` / `linkKind` / `linkTitle`。コンテキストへ足す行は `appendLink`）。単体テストは `src/link.test.ts`
 - リンクの追加フォームは、コンテキストの本文に未保存の変更があるときは押せない（その変更まで一緒に保存しないため）。URL が http / https として読めないときも押せない
 

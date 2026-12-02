@@ -47,6 +47,7 @@ const STATIC: Record<string, string> = {
   '/order.js': 'order.js',
   '/due.js': 'due.js',
   '/link.js': 'link.js',
+  '/link-icons.js': 'link-icons.js',
   '/style.css': 'style.css',
   '/favicon.svg': 'favicon.svg',
 };

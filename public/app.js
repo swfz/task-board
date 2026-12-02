@@ -27,6 +27,7 @@ import {
 } from './order.js';
 import { daysBetween, dueLabel } from './due.js';
 import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
+import { LINK_ICONS } from './link-icons.js';
 
 const POLL_MS = 2000;
 const GROUPS = [
@@ -640,22 +641,19 @@ const LinkNote = ({ link }) => {
   </div>`;
 };
 
-// 参照リンクのアイコン（サービスごとの色付きの略号）
-const LINK_BADGE = {
-  github: 'GH',
-  confluence: 'CF',
-  jira: 'JR',
-  slack: 'SL',
-  sheets: 'SS',
-  gdocs: 'GD',
-  slides: 'GS',
-  artifact: 'AF',
-  web: '↗',
-};
+/** 参照リンクのサービスのアイコン（SVG）。中身は固定なので、描画のたびに作り直さないよう kind ごとに 1 回だけ作る */
+const LINK_ICON_NODES = Object.fromEntries(
+  Object.entries(LINK_ICONS).map(([kind, icon]) => [
+    kind,
+    html`<svg viewBox=${icon.viewBox} width="16" height="16" fill=${icon.color} aria-hidden="true" focusable="false">
+      ${icon.paths.map((p, i) => html`<path key=${i} d=${p.d} fill-rule=${p.fillRule} />`)}
+    </svg>`,
+  ]),
+);
 
 /**
  * 参照リンク。サブ項目（carry-todos で繰り越されてきたものを含む）・Todo の行・コンテキスト・作業ログに書かれた URL を
- * 1 か所にまとめ、サービスごとのアイコンを付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える
+ * 1 か所にまとめ、サービスのアイコン（link-icons.js）を付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える
  */
 const RefLinks = ({ task, context }) => {
   const links = useMemo(
@@ -675,7 +673,7 @@ const RefLinks = ({ task, context }) => {
         const k = linkKind(l.url);
         return html`<li key=${l.url}>
           <a href=${l.url} target="_blank" rel="noopener noreferrer" title=${l.url}>
-            <span class=${`ref-icon k-${k.kind}`} title=${k.label} aria-label=${k.label}>${LINK_BADGE[k.kind]}</span>
+            <span class="ref-icon" role="img" title=${k.label} aria-label=${k.label}>${LINK_ICON_NODES[k.kind]}</span>
             <span class="ref-name">${l.name || linkTitle(l.url)}</span>
           </a>
           <span class="ref-src">${l.sources.join('・')}</span>
