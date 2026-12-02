@@ -321,6 +321,24 @@ body.col-resizing * {
   align-items: baseline;
   gap: 4px;
 }
+/* 期限の件数はボタン（押すと絞り込み）。枠は常に透明で取り、押した区分だけ枠と地を付ける（大きさは変えない） */
+button.due-summary-item {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 22px;
+}
+button.due-summary-item:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+button.due-summary-item.active {
+  border-color: currentColor;
+  background: var(--hover);
+}
 .due-summary-count {
   font-size: 16px;
   font-weight: 700;
@@ -368,6 +386,13 @@ body.col-resizing * {
 @container task-list (max-width: 439px) {
   .done-stats [data-done='week'] {
     display: none;
+  }
+  /* 最小幅（360px）でも 1 行に収まるよう、件数どうしの間を詰める */
+  .due-summary {
+    gap: 6px;
+  }
+  button.due-summary-item {
+    padding: 0 4px;
   }
 }
 .due-summary-item.soon {
