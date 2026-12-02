@@ -25,7 +25,7 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
-import { daysBetween, dueLabel } from './due.js';
+import { daysBetween, dueLabel, dueSummary, isNearDue } from './due.js';
 import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
 import { LINK_ICONS } from './link-icons.js';
 
@@ -450,9 +450,11 @@ const DueCell = ({ task, today, actions }) => {
   const overdue = task.group === 'overdue' && !task.checked;
   // 期限まで 7 日以内（期限別の「今週」と同じ区切り）は黄にする。完了したタスクは色を付けない
   const soon = task.group === 'week' && !task.checked;
+  // 期限が今日・明日のものはオレンジ（黄の中でも差し迫ったものを見分ける）
+  const near = soon && isNearDue(task.due, today);
   const label = dueLabel(task.due, today, task.checked);
   return html`<span
-    class=${`due${overdue ? ' overdue' : ''}${soon ? ' soon' : ''}${label?.rel ? ' has-rel' : ''}${editing ? ' editing' : ''}`}
+    class=${`due${overdue ? ' overdue' : ''}${soon ? ' soon' : ''}${near ? ' near' : ''}${label?.rel ? ' has-rel' : ''}${editing ? ' editing' : ''}`}
     data-due
     title=${label ? `${label.title}\nクリックで期限を変更` : 'クリックで期限を変更'}
     onClick=${(e) => {
@@ -579,6 +581,33 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions }) =>
       )}
   </section>`;
 
+/**
+ * 一覧の一番上の件数（まだやっていないタスクの、期限を過ぎた数・今日が期限の数・明日が期限の数・7 日以内（今日・明日を含む）の数）。
+ * 読み込み前も同じ高さの枠を取り、数は「–」にする（後から届いても下の要素を動かさない）
+ */
+const SUMMARY_ITEMS = [
+  { key: 'overdue', label: '超過', cls: 'overdue', title: '期限を過ぎた未完了のタスク' },
+  { key: 'today', label: '今日', cls: 'near', title: '期限が今日の未完了のタスク' },
+  { key: 'tomorrow', label: '明日', cls: 'near', title: '期限が明日の未完了のタスク' },
+  { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日・明日の分を含む。期限別の「今週」と同じ）' },
+];
+const DueSummaryBar = ({ tasks, today }) => {
+  const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);
+  return html`<div class="due-summary" data-due-summary>
+    ${SUMMARY_ITEMS.map(
+      (it) => html`<span
+        key=${it.key}
+        class=${`due-summary-item${s && s[it.key] > 0 ? ` ${it.cls}` : ''}`}
+        data-summary=${it.key}
+        title=${it.title}
+      >
+        <span class="due-summary-label">${it.label}</span>
+        <span class="due-summary-count">${s ? s[it.key] : '–'}</span>
+      </span>`,
+    )}
+  </div>`;
+};
+
 const AddForm = ({ actions, disabled }) => {
   const [text, setText] = useState('');
   const [due, setDue] = useState('');
@@ -651,9 +680,10 @@ const LINK_ICON_NODES = Object.fromEntries(
 
 /**
  * 参照リンク。サブ項目（carry-todos で繰り越されてきたものを含む）・Todo の行・コンテキスト・作業ログに書かれた URL を
- * 1 か所にまとめ、サービスのアイコン（link-icons.js）を付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える
+ * 1 か所にまとめ、サービスのアイコン（link-icons.js）を付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える。
+ * 見出しのすぐ下にリンクを足すフォームを置く（足した先はコンテキスト。ctxDirty はコンテキストの本文に未保存の変更があるか）
  */
-const RefLinks = ({ task, context }) => {
+const RefLinks = ({ task, context, ctxDirty, actions }) => {
   const links = useMemo(
     () =>
       collectLinks([
@@ -664,9 +694,10 @@ const RefLinks = ({ task, context }) => {
       ]),
     [task.children, task.body, context?.body, context?.log],
   );
-  if (!links.length) return html`<div class="sec-none"><h2>参照リンク</h2><div class="meta">なし</div></div>`;
   return html`<h2>参照リンク</h2>
-    <ul class="ref-links" data-ref-links>
+    <${ContextLinkForm} task=${task} context=${context} dirty=${ctxDirty} actions=${actions} />
+    ${links.length
+      ? html`<ul class="ref-links" data-ref-links>
       ${links.map((l) => {
         const k = linkKind(l.url);
         return html`<li key=${l.url}>
@@ -677,7 +708,8 @@ const RefLinks = ({ task, context }) => {
           <span class="ref-src">${l.sources.join('・')}</span>
         </li>`;
       })}
-    </ul>`;
+    </ul>`
+      : html`<div class="meta" data-ref-links-none>なし</div>`}`;
 };
 
 /**
@@ -722,13 +754,15 @@ const ContextLinkForm = ({ task, context, dirty, actions }) => {
   </form>`;
 };
 
-const ContextEditor = ({ task, context, actions }) => {
+/** onDirtyChange: 本文に未保存の変更があるかを親へ知らせる（参照リンクの追加フォームを押せなくするため） */
+const ContextEditor = ({ task, context, actions, onDirtyChange }) => {
   const serverBody = context?.body ?? '';
   const [draft, setDraft] = useState(serverBody);
   // 本文があるときはプレビューで開き、中のリンクをそのまま押せるようにする
   const [tab, setTab] = useState(serverBody ? 'preview' : 'edit');
   const [saveState, setSaveState] = useState('idle');
   const dirty = draft !== serverBody;
+  useEffect(() => onDirtyChange?.(dirty), [dirty]);
   const base = useRef(serverBody);
   // サーバー側の本文が変わったとき、編集していなければ取り込む
   useEffect(() => {
@@ -774,7 +808,6 @@ const ContextEditor = ({ task, context, actions }) => {
       <span class=${`save-state ${cls}`} data-save-state>${label}</span>
       <span class="meta">${context ? `更新 ${context.updated.slice(0, 16).replace('T', ' ')}` : '未作成'}</span>
     </div>
-    <${ContextLinkForm} task=${task} context=${context} dirty=${dirty} actions=${actions} />
   </div>`;
 };
 
@@ -923,6 +956,8 @@ const Timeline = ({ history, error, log, onRemove }) => {
 };
 
 const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
+  // コンテキストの本文に未保存の変更があるか（ContextEditor から受け取り、参照リンクの追加フォームに渡す）
+  const [ctxDirty, setCtxDirty] = useState(false);
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(task.body);
   const [due, setDue] = useState(task.due ?? '');
@@ -982,7 +1017,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
       <div class="due-row">
         <input type="date" aria-label="期限" value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
         <span
-          class=${`due-rel-detail${task.checked ? '' : task.group === 'overdue' ? ' overdue' : task.group === 'week' ? ' soon' : ''}`}
+          class=${`due-rel-detail${task.checked ? '' : task.group === 'overdue' ? ' overdue' : task.group === 'week' ? (isNearDue(task.due, today) ? ' near' : ' soon') : ''}`}
           data-due-rel
         >${dueLabel(task.due, today, task.checked)?.rel ?? ''}</span>
         <button type="button" disabled=${!due || due === task.due} onClick=${() => actions.setDue(task, due)}>
@@ -997,7 +1032,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
         <ul class="children">${task.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
       : html`<div class="sec-none"><h2>サブ項目</h2><div class="meta">なし</div></div>`}
 
-    <${RefLinks} task=${task} context=${context} />
+    <${RefLinks} task=${task} context=${context} ctxDirty=${ctxDirty} actions=${actions} />
 
     <h2>作業の時系列</h2>
     <${LogForm} today=${today} onAdd=${addLog} />
@@ -1009,7 +1044,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
       : html`<div class="sec-none"><h2>リンク先ノート</h2><div class="meta">なし</div></div>`}
 
     <h2>コンテキスト（ローカル）</h2>
-    <${ContextEditor} task=${task} context=${context} actions=${actions} />
+    <${ContextEditor} task=${task} context=${context} actions=${actions} onDirtyChange=${setCtxDirty} />
   </div>`;
 };
 
@@ -2081,6 +2116,7 @@ const App = () => {
       ref=${mainRef}
     >
       <div class="panel list-panel" data-list ref=${listRef}>
+        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} />
         <${AddForm} actions=${actions} disabled=${busy || !note} />
         <div class="view-switch" role="tablist" aria-label="一覧の表示">
           ${VIEWS.map((v) =>

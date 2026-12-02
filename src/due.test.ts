@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { daysBetween, dueLabel, relativeDays } from '../public/due.js';
+import { daysBetween, dueLabel, dueSummary, isNearDue, relativeDays } from '../public/due.js';
+import { dueGroup } from './todo.ts';
 
 const TODAY = '2026-12-02';
 
@@ -55,6 +56,15 @@ test('dueLabel: 日付として読めない期限は書かれたまま出し、�
   }
 });
 
+test('isNearDue: 今日と明日だけ', () => {
+  assert.equal(isNearDue('2026-12-01', TODAY), false);
+  assert.equal(isNearDue('2026-12-02', TODAY), true);
+  assert.equal(isNearDue('2026-12-03', TODAY), true);
+  assert.equal(isNearDue('2026-12-04', TODAY), false);
+  assert.equal(isNearDue(null, TODAY), false);
+  assert.equal(isNearDue('2026-02-31', TODAY), false);
+});
+
 test('daysBetween / relativeDays', () => {
   assert.equal(daysBetween('2026-12-02', '2027-12-02'), 365);
   assert.equal(daysBetween('2026-03-01', '2026-02-28'), -1);
@@ -63,4 +73,31 @@ test('daysBetween / relativeDays', () => {
   assert.equal(relativeDays(0), '今日');
   assert.equal(relativeDays(1), '明日');
   assert.equal(relativeDays(2), 'あと2日');
+});
+
+test('dueSummary: 超過・今日・明日・7 日以内（今日・明日を含む）を数え、完了・取り消し・期限なしは数えない', () => {
+  // group はサーバーの dueGroup（src/todo.ts）で付ける
+  const t = (due: string | null, status = ' ') => ({ due, group: dueGroup(due, TODAY), status, checked: status === 'x' || status === 'X' });
+  assert.deepEqual(
+    dueSummary(
+      [
+        t('2026-11-30'),
+        t('2026-12-01', '/'),
+        t('2026-12-02'),
+        t('2026-12-02', 'x'),
+        t('2026-12-03'),
+        t('2026-12-09'),
+        t('2026-12-10'),
+        t('2026-11-01', '-'),
+        t(null),
+        t('来週'),
+      ],
+      TODAY,
+    ),
+    { overdue: 2, today: 1, tomorrow: 1, week: 3 },
+  );
+  // 実在しない日付も、行の色と同じくサーバーの group で数える
+  assert.deepEqual(dueSummary([t('2026-02-31')], TODAY), { overdue: 1, today: 0, tomorrow: 0, week: 0 });
+  assert.deepEqual(dueSummary([], TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0 });
+  assert.deepEqual(dueSummary(null, TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0 });
 });
