@@ -26,6 +26,8 @@ import {
   taskAfterRemove,
 } from './order.js';
 import { daysBetween, dueLabel } from './due.js';
+import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
+import { LINK_ICONS } from './link-icons.js';
 
 const POLL_MS = 2000;
 const GROUPS = [
@@ -639,6 +641,89 @@ const LinkNote = ({ link }) => {
   </div>`;
 };
 
+/** 参照リンクのサービスのアイコン（SVG）。中身は固定なので、描画のたびに作り直さないよう kind ごとに 1 回だけ作る */
+const LINK_ICON_NODES = Object.fromEntries(
+  Object.entries(LINK_ICONS).map(([kind, icon]) => [
+    kind,
+    html`<svg viewBox=${icon.viewBox} width="16" height="16" fill=${icon.color} aria-hidden="true" focusable="false">
+      ${icon.paths.map((p, i) => html`<path key=${i} d=${p.d} fill-rule=${p.fillRule} />`)}
+    </svg>`,
+  ]),
+);
+
+/**
+ * 参照リンク。サブ項目（carry-todos で繰り越されてきたものを含む）・Todo の行・コンテキスト・作業ログに書かれた URL を
+ * 1 か所にまとめ、サービスのアイコン（link-icons.js）を付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える
+ */
+const RefLinks = ({ task, context }) => {
+  const links = useMemo(
+    () =>
+      collectLinks([
+        { source: 'サブ項目', texts: task.children },
+        { source: 'Todo', texts: [task.body] },
+        { source: 'コンテキスト', texts: [context?.body ?? ''] },
+        { source: '作業ログ', texts: (context?.log ?? []).map((l) => l.text) },
+      ]),
+    [task.children, task.body, context?.body, context?.log],
+  );
+  if (!links.length) return html`<div class="sec-none"><h2>参照リンク</h2><div class="meta">なし</div></div>`;
+  return html`<h2>参照リンク</h2>
+    <ul class="ref-links" data-ref-links>
+      ${links.map((l) => {
+        const k = linkKind(l.url);
+        return html`<li key=${l.url}>
+          <a href=${l.url} target="_blank" rel="noopener noreferrer" title=${l.url}>
+            <span class="ref-icon" role="img" title=${k.label} aria-label=${k.label}>${LINK_ICON_NODES[k.kind]}</span>
+            <span class="ref-name">${l.name || linkTitle(l.url)}</span>
+          </a>
+          <span class="ref-src">${l.sources.join('・')}</span>
+        </li>`;
+      })}
+    </ul>`;
+};
+
+/**
+ * コンテキストの本文の末尾へ URL のリンクを 1 行（`- [表示名](URL)`、表示名が空なら `- URL`）足して、その場で保存する。
+ * 本文に未保存の変更があるときは、その変更まで一緒に保存しないよう押せなくする
+ */
+const ContextLinkForm = ({ task, context, dirty, actions }) => {
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  const [sending, setSending] = useState(false);
+  const valid = normalizeUrl(url) !== null;
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!valid || dirty || sending) return;
+    const body = appendLink(context?.body ?? '', url, name);
+    if (body === null) return;
+    setSending(true);
+    const ok = await actions.saveContext(task, context, body, 'リンクを追加しました');
+    setSending(false);
+    if (ok) (setUrl(''), setName(''));
+  };
+  return html`<form class="ctx-link-form" data-ctx-link-form onSubmit=${submit}>
+    <input
+      type="url"
+      aria-label="追加するリンクの URL"
+      placeholder="https://…（議事録・Slack など）"
+      value=${url}
+      onInput=${(e) => setUrl(e.currentTarget.value)}
+    />
+    <input
+      type="text"
+      aria-label="追加するリンクの表示名"
+      placeholder="表示名（任意）"
+      value=${name}
+      onInput=${(e) => setName(e.currentTarget.value)}
+    />
+    <button
+      type="submit"
+      disabled=${sending || dirty || !valid}
+      title=${dirty ? '未保存の変更があります。保存してから追加してください' : 'コンテキストの末尾に追加して保存'}
+    >リンクを追加</button>
+  </form>`;
+};
+
 const ContextEditor = ({ task, context, actions }) => {
   const serverBody = context?.body ?? '';
   const [draft, setDraft] = useState(serverBody);
@@ -691,6 +776,7 @@ const ContextEditor = ({ task, context, actions }) => {
       <span class=${`save-state ${cls}`} data-save-state>${label}</span>
       <span class="meta">${context ? `更新 ${context.updated.slice(0, 16).replace('T', ' ')}` : '未作成'}</span>
     </div>
+    <${ContextLinkForm} task=${task} context=${context} dirty=${dirty} actions=${actions} />
   </div>`;
 };
 
@@ -912,6 +998,8 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
       ? html`<h2>サブ項目</h2>
         <ul class="children">${task.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
       : html`<div class="sec-none"><h2>サブ項目</h2><div class="meta">なし</div></div>`}
+
+    <${RefLinks} task=${task} context=${context} />
 
     <h2>作業の時系列</h2>
     <${LogForm} today=${today} onAdd=${addLog} />
@@ -1737,14 +1825,14 @@ const App = () => {
         return !!next;
       },
       // 対象の行に ID が無ければ、サーバーが保存と同時に付ける（task は行の特定用）
-      saveContext: async (task, context, body) => {
+      saveContext: async (task, context, body, okText = null) => {
         const next = await run(
           () =>
             api.post(
               '/api/context',
               context ? { id: context.id, body, task: target(task) } : { key: task.key, body, task: target(task) },
             ),
-          null,
+          okText,
         );
         return !!next;
       },
