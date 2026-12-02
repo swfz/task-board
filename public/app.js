@@ -26,6 +26,7 @@ import {
   taskAfterRemove,
 } from './order.js';
 import { daysBetween, dueLabel, dueSummary, isNearDue, matchesDueFilter } from './due.js';
+import { doneSummary, weeklyTotals } from './done.js';
 import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
 import { LINK_ICONS } from './link-icons.js';
 
@@ -134,6 +135,11 @@ const api = {
     const res = await fetch(`/api/note?path=${encodeURIComponent(path)}`);
     if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
     return (await res.json()).content;
+  },
+  async done(days) {
+    const res = await fetch(`/api/done?days=${days}`, { cache: 'no-store' });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return res.json();
   },
   async history(key, taskId) {
     const q = `key=${encodeURIComponent(key)}${taskId ? `&taskId=${encodeURIComponent(taskId)}` : ''}`;
@@ -596,7 +602,7 @@ const SUMMARY_ITEMS = [
  * 完了の実績。今日と直近 7 日の完了の件数と、直近 14 日の日ごとの件数の小さな棒グラフ（右端が今日）。
  * 棒は一番多い日を 100% にした高さで、0 件の日も細い線を出して日の並びが分かるようにする
  */
-const DoneStatsView = ({ done }) => {
+const DoneStatsView = ({ done, open, onToggle }) => {
   const max = done ? Math.max(1, ...done.days.map((d) => d.count)) : 1;
   return html`<span class="done-stats" data-done-stats>
     <span class="due-summary-item done" title="今日完了にしたタスク" data-done="today">
@@ -607,7 +613,15 @@ const DoneStatsView = ({ done }) => {
       <span class="due-summary-label">7日間</span>
       <span class="due-summary-count">${done ? done.week : '–'}</span>
     </span>
-    <span class="done-bars" aria-hidden="true">
+    <button
+      type="button"
+      class=${`done-bars${open ? ' open' : ''}`}
+      data-done-bars
+      aria-expanded=${open}
+      aria-label="直近 14 日の完了の件数。押すと長期の推移を開く"
+      title=${open ? 'クリックで長期の推移を閉じる' : 'クリックで長期の推移を開く'}
+      onClick=${onToggle}
+    >
       ${(done?.days ?? []).map(
         (d, i, all) => html`<span
           key=${d.date}
@@ -616,13 +630,104 @@ const DoneStatsView = ({ done }) => {
           title=${`${d.date.slice(5).replace('-', '/')} ${d.count} 件完了`}
         ></span>`,
       )}
-    </span>
+    </button>
   </span>`;
+};
+
+const HISTORY_RANGES = [
+  { days: 91, label: '3か月' },
+  { days: 182, label: '6か月' },
+  { days: 364, label: '1年' },
+];
+const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+
+/**
+ * 完了の長期の推移。一覧の上の棒グラフを押すと件数の行の下に開く。週（月曜始まり）ごとの完了数の棒グラフと、期間のまとめ。
+ * 開いている間は、件数（state.done）が変わるたびに取り直す。グラフの枠は読み込み中も同じ高さを取る
+ */
+const DoneHistory = ({ done, onClose }) => {
+  const [range, setRange] = useState(HISTORY_RANGES[0].days);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    api.done(range).then(
+      (d) => alive && (setData(d), setError(null)),
+      (e) => alive && setError(e.message),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [range, done]);
+  const days = data?.days.length === range ? data.days : null;
+  const weeks = useMemo(() => (days ? weeklyTotals(days) : []), [days]);
+  const sum = useMemo(() => (days ? doneSummary(days) : null), [days]);
+  const full = weeks.filter((w) => w.days === 7);
+  const avg = full.length ? full.reduce((n, w) => n + w.count, 0) / full.length : 0;
+  const max = Math.max(1, ...weeks.map((w) => w.count));
+  // 狭い一覧では 1 行に収まらず省略されるので、全文をツールチップにも出す
+  const summaryText = sum
+    ? `合計 ${sum.total} 件 · 1 日 ${sum.perDay.toFixed(1)} 件 · 週平均 ${avg.toFixed(1)} 件 · 完了した日 ${sum.activeDays}/${sum.days} 日${
+      sum.best ? ` · 最多 ${md(sum.best.date)} ${sum.best.count} 件` : ''
+    }`
+    : '';
+  return html`<div class="done-history" data-done-history>
+    <div class="dh-head">
+      <span class="dh-ranges" role="group" aria-label="期間">
+        ${HISTORY_RANGES.map(
+          (r) => html`<button
+            type="button"
+            key=${r.days}
+            class=${range === r.days ? 'active' : ''}
+            aria-pressed=${range === r.days}
+            onClick=${() => setRange(r.days)}
+          >${r.label}</button>`,
+        )}
+      </span>
+      <button type="button" class="dh-close" aria-label="長期の推移を閉じる" title="閉じる" onClick=${onClose}>×</button>
+    </div>
+    <div class="dh-summary" data-dh-summary title=${summaryText}>${sum
+        ? html`合計 <strong>${sum.total}</strong> 件 · 1 日 <strong>${sum.perDay.toFixed(1)}</strong> 件 · 週平均${' '}<strong
+            >${avg.toFixed(1)}</strong
+          >${' '}件 · 完了した日 ${sum.activeDays}/${sum.days} 日${sum.best ? ` · 最多 ${md(sum.best.date)} ${sum.best.count} 件` : ''}`
+        : ''}</div>
+    <div class="dh-chart" data-dh-chart>
+      ${error
+        ? html`<div class="meta dh-msg">読み込めません: ${error}</div>`
+        : !days
+        ? html`<div class="meta dh-msg">読み込み中…</div>`
+        : html`<span class="dh-ymax" aria-hidden="true">${max}</span>
+          ${avg > 0
+            ? html`<span class="dh-avg" style=${`bottom: ${(avg / max) * 100}%`} title=${`週平均 ${avg.toFixed(1)} 件（7 日そろった週）`}></span>`
+            : null}
+          <div class="dh-bars">
+            ${weeks.map(
+              (w, i) => html`<span
+                key=${w.start}
+                class=${`dh-bar${w.days < 7 ? ' partial' : ''}${i === weeks.length - 1 ? ' current' : ''}`}
+                title=${`${md(w.start)}〜${md(w.end)}${w.days < 7 ? `（${w.days} 日分）` : ''} ${w.count} 件完了`}
+              ><span class="dh-fill" style=${`height: ${w.count ? Math.max(3, (w.count / max) * 100) : 0}%`}></span></span>`,
+            )}
+          </div>`}
+    </div>
+    <div class="dh-x" aria-hidden="true">
+      ${weeks.map((w, i) => {
+        // 月が変わった最初の週にだけ月を出す
+        const m = +w.start.slice(5, 7);
+        const show = i === 0 ? false : m !== +weeks[i - 1].start.slice(5, 7);
+        return html`<span key=${w.start}>${show ? `${m}月` : ''}</span>`;
+      })}
+    </div>
+  </div>`;
 };
 
 /** 件数はボタンで、押すとその区分のタスクだけに一覧を絞る（もう一度押すと解除）。filter は選んでいる区分か null */
 const DueSummaryBar = ({ tasks, today, done, filter, onFilter }) => {
   const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const toggleHistory = useCallback(() => setHistoryOpen((o) => !o), []);
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
   return html`<div class="due-summary" data-due-summary>
     ${SUMMARY_ITEMS.map(
       (it) => html`<button
@@ -638,8 +743,9 @@ const DueSummaryBar = ({ tasks, today, done, filter, onFilter }) => {
         <span class="due-summary-count">${s ? s[it.key] : '–'}</span>
       </button>`,
     )}
-    <${DoneStatsView} done=${done} />
-  </div>`;
+    <${DoneStatsView} done=${done} open=${historyOpen} onToggle=${toggleHistory} />
+  </div>
+  ${historyOpen ? html`<${DoneHistory} done=${done} onClose=${closeHistory} />` : null}`;
 };
 
 const AddForm = ({ actions, disabled }) => {

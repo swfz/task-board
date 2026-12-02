@@ -358,11 +358,24 @@ button.due-summary-item.active {
   color: var(--ok);
 }
 /* 直近 14 日の日ごとの完了の件数。高さ 18px の中に、一番多い日を 100% にした棒を並べる（右端が今日） */
+/* 押すと下に長期の推移を開くボタン。枠は常に透明で取り、開いている間だけ枠を付ける（大きさは変えない） */
 .done-bars {
   display: inline-flex;
   align-items: flex-end;
   gap: 2px;
-  height: 18px;
+  height: 24px;
+  padding: 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.done-bars:hover,
+.done-bars.open {
+  border-color: var(--border-strong);
+}
+.done-bars.open {
+  background: var(--hover);
 }
 .done-bar {
   width: 4px;
@@ -376,6 +389,139 @@ button.due-summary-item.active {
 }
 .done-bar.today {
   opacity: 1;
+}
+/* 完了の長期の推移（件数の行の棒グラフを押すと開く）。週ごとの完了数。グラフの枠は読み込み中も同じ高さ */
+.done-history {
+  margin: 0 12px 8px;
+  padding: 8px 10px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--muted);
+}
+.dh-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+}
+.dh-ranges {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+.dh-ranges button,
+.dh-close {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.dh-ranges button:hover,
+.dh-close:hover {
+  border-color: var(--border-strong);
+}
+.dh-ranges button.active {
+  border-color: currentColor;
+  background: var(--hover);
+  color: var(--text);
+}
+/* まとめは見出しの下に 1 行。高さを固定し（読み込み前の空でも同じ）、収まらない分は省略する */
+.dh-summary {
+  height: 18px;
+  margin-top: 4px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dh-summary strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.dh-close {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 14px;
+}
+.dh-chart {
+  position: relative;
+  height: 110px;
+  margin: 8px 0 0 22px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.dh-msg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+.dh-ymax {
+  position: absolute;
+  top: -6px;
+  right: calc(100% + 6px);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+/* 週平均（7 日そろった週）の点線 */
+.dh-avg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--muted);
+  opacity: 0.6;
+  z-index: 1;
+}
+.dh-bars {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 100%;
+}
+/* 1 週 = 1 本。当たり判定は列の全高、塗りは件数の高さ */
+.dh-bar {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+}
+.dh-bar:hover {
+  background: var(--hover);
+}
+.dh-fill {
+  width: 100%;
+  max-width: 14px;
+  margin: 0 auto;
+  border-radius: 2px 2px 0 0;
+  background: var(--ok);
+  opacity: 0.75;
+}
+.dh-bar.partial .dh-fill {
+  opacity: 0.4;
+}
+.dh-bar.current .dh-fill,
+.dh-bar:hover .dh-fill {
+  opacity: 1;
+}
+.dh-x {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  margin-left: 22px;
+  font-size: 10px;
+  line-height: 14px;
+}
+.dh-x span {
+  flex: 1;
+  min-width: 0;
+  overflow: visible;
+  white-space: nowrap;
 }
 /* 一覧が狭いときは、期限の件数を優先して、完了の棒グラフ → 「7日間」の順に省く */
 @container task-list (max-width: 559px) {
