@@ -25,7 +25,7 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
-import { daysBetween, dueLabel } from './due.js';
+import { daysBetween, dueLabel, dueSummary } from './due.js';
 import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
 import { LINK_ICONS } from './link-icons.js';
 
@@ -578,6 +578,32 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions }) =>
         />`
       )}
   </section>`;
+
+/**
+ * 一覧の一番上の件数（まだやっていないタスクの、期限を過ぎた数・今日が期限の数・7 日以内（今日を含む）の数）。
+ * 読み込み前も同じ高さの枠を取り、数は「–」にする（後から届いても下の要素を動かさない）
+ */
+const SUMMARY_ITEMS = [
+  { key: 'overdue', label: '超過', cls: 'overdue', title: '期限を過ぎた未完了のタスク' },
+  { key: 'today', label: '今日', cls: 'soon', title: '期限が今日の未完了のタスク' },
+  { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日の分を含む。期限別の「今週」と同じ）' },
+];
+const DueSummaryBar = ({ tasks, today }) => {
+  const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);
+  return html`<div class="due-summary" data-due-summary>
+    ${SUMMARY_ITEMS.map(
+      (it) => html`<span
+        key=${it.key}
+        class=${`due-summary-item${s && s[it.key] > 0 ? ` ${it.cls}` : ''}`}
+        data-summary=${it.key}
+        title=${it.title}
+      >
+        <span class="due-summary-label">${it.label}</span>
+        <span class="due-summary-count">${s ? s[it.key] : '–'}</span>
+      </span>`,
+    )}
+  </div>`;
+};
 
 const AddForm = ({ actions, disabled }) => {
   const [text, setText] = useState('');
@@ -2087,6 +2113,7 @@ const App = () => {
       ref=${mainRef}
     >
       <div class="panel list-panel" data-list ref=${listRef}>
+        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} />
         <${AddForm} actions=${actions} disabled=${busy || !note} />
         <div class="view-switch" role="tablist" aria-label="一覧の表示">
           ${VIEWS.map((v) =>

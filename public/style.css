@@ -303,6 +303,34 @@ body.col-resizing * {
   position: relative;
   z-index: 1;
 }
+/* 一覧の一番上の件数。高さ固定で、読み込み前（「–」）と後で下の要素を動かさない。0 件は弱い文字、1 件以上は行の期限と同じ色 */
+.due-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 28px;
+  padding: 0 12px 4px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.due-summary-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.due-summary-count {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.due-summary-item.overdue {
+  color: var(--accent-text);
+}
+.due-summary-item.soon {
+  color: var(--warn);
+}
 .add-form {
   display: flex;
   gap: 6px;
