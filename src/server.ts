@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BoardState } from './board.ts';
-import { Board, isBindable } from './board.ts';
+import { Board, DONE_HISTORY_MAX_DAYS, isBindable } from './board.ts';
 import { ContextStore, ID_RE, InvalidLogError, LOG_ID_RE, LogFormatError, newLogEntry } from './context.ts';
 import { vaultRoot } from './env.ts';
 import { HistoryService } from './history.ts';
@@ -48,6 +48,7 @@ const STATIC: Record<string, string> = {
   '/due.js': 'due.js',
   '/link.js': 'link.js',
   '/link-icons.js': 'link-icons.js',
+  '/done.js': 'done.js',
   '/style.css': 'style.css',
   '/favicon.svg': 'favicon.svg',
 };
@@ -247,6 +248,11 @@ const handleGet = async (url: URL): Promise<Reply> => {
     if (!s.note) throw new NotFoundError('表示できるデイリーノートがありません');
     // 一覧の再構築とは別に、選んだタスクの分だけ計算する（直列キューに入れない）
     return json(await history.get(key, s.note.date, taskId));
+  }
+  if (url.pathname === '/api/done') {
+    // 完了の推移。days は 7〜DONE_HISTORY_MAX_DAYS 日（範囲外は丸める）
+    const days = Math.min(DONE_HISTORY_MAX_DAYS, Math.max(7, Math.floor(Number(url.searchParams.get('days') ?? 91) || 7)));
+    return json(await board.doneHistory(days));
   }
   if (url.pathname === '/api/note') {
     const rel = str(url.searchParams.get('path'), 'path');

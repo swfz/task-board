@@ -9,8 +9,13 @@ import { dueGroup, localDate, parseTask, shiftDate, todoBlocks } from './todo.ts
 import type { Vault } from './vault.ts';
 import type { DoneStats } from './stats.ts';
 import { DONE_DAYS, DONE_LOOKBACK_DAYS, doneStats } from './stats.ts';
+import { mapLimit } from './pool.ts';
 
 export const PAST_DONE_DAYS = 14;
+/** 完了の件数を数えるときに同時に読むノートの数 */
+const DONE_READ_CONCURRENCY = 8;
+/** 完了の推移で受け付ける最長の日数（1 年と少し） */
+export const DONE_HISTORY_MAX_DAYS = 400;
 const LINK_CACHE_MS = 30_000;
 
 export interface LinkInfo {
@@ -136,21 +141,26 @@ export class Board {
    * 直近 DONE_DAYS 日の完了の件数。それより DONE_LOOKBACK_DAYS 日前から読む（期間の前に完了済みの行を数えないため）。
    * readNote は mtime が同じ間はキャッシュを返すので、毎回の再構築で読み直しても重くない
    */
-  private async doneStats(today: string): Promise<DoneStats> {
-    const from = shiftDate(today, -(DONE_DAYS - 1 + DONE_LOOKBACK_DAYS));
+  private async doneStats(today: string, days = DONE_DAYS): Promise<DoneStats> {
+    const from = shiftDate(today, -(days - 1 + DONE_LOOKBACK_DAYS));
     const dates = (await this.vault.listDates()).filter((d) => d >= from && d <= today);
-    const notes = [];
-    for (const d of dates) {
+    // 長い期間（最大 1 年あまり）を読むときに待ちが長くならないよう、同時に数件ずつ読む
+    const notes = await mapLimit(dates, DONE_READ_CONCURRENCY, async (d) => {
       const note = await this.vault.readNote(d);
-      notes.push({
+      return {
         date: d,
         tasks: todoBlocks(note.lines).map((b) => {
           const t = parseTask(b.raw);
           return { status: t.status, key: t.key, taskId: t.taskId };
         }),
-      });
-    }
-    return doneStats(notes, today);
+      };
+    });
+    return doneStats(notes, today, days);
+  }
+
+  /** 完了の推移（一覧の上の棒グラフを押して開く長期の表示用）。直列キューには入れない（読むだけ） */
+  doneHistory(days: number): Promise<DoneStats> {
+    return this.doneStats(this.today(), days);
   }
 
   /** 直列キューの中から呼ぶこと */
