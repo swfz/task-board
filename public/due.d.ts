@@ -11,6 +11,7 @@ export declare const dueLabel: (due: string | null, today: string, checked: bool
 export interface DueSummary {
   overdue: number;
   today: number;
+  tomorrow: number;
   week: number;
 }
 export declare const dueSummary: (

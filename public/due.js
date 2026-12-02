@@ -45,17 +45,19 @@ export const dueLabel = (due, today, checked) => {
  * 一覧の上に出す件数。まだやっていないタスク（完了 x / X と取り消し - を除く）のうち、
  * - overdue: 期限を過ぎたもの
  * - today: 期限が今日のもの
+ * - tomorrow: 期限が明日のもの
  * - week: 期限が今日〜7 日後のもの（今日を含む）
  * 超過と 7 日以内は、サーバーが付けた group（dueGroup。期限別の「期限切れ」「今週」・行の色と同じ）で数え、区切りを二重に持たない
  */
 export const dueSummary = (tasks, today) => {
-  const s = { overdue: 0, today: 0, week: 0 };
+  const s = { overdue: 0, today: 0, tomorrow: 0, week: 0 };
   for (const t of tasks ?? []) {
     if (t.checked || t.status === '-') continue;
     if (t.group === 'overdue') s.overdue++;
     else if (t.group === 'week') {
       s.week++;
       if (t.due === today) s.today++;
+      else if (daysBetween(today, t.due) === 1) s.tomorrow++;
     }
   }
   return s;

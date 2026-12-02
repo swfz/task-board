@@ -580,13 +580,14 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions }) =>
   </section>`;
 
 /**
- * 一覧の一番上の件数（まだやっていないタスクの、期限を過ぎた数・今日が期限の数・7 日以内（今日を含む）の数）。
+ * 一覧の一番上の件数（まだやっていないタスクの、期限を過ぎた数・今日が期限の数・明日が期限の数・7 日以内（今日・明日を含む）の数）。
  * 読み込み前も同じ高さの枠を取り、数は「–」にする（後から届いても下の要素を動かさない）
  */
 const SUMMARY_ITEMS = [
   { key: 'overdue', label: '超過', cls: 'overdue', title: '期限を過ぎた未完了のタスク' },
   { key: 'today', label: '今日', cls: 'soon', title: '期限が今日の未完了のタスク' },
-  { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日の分を含む。期限別の「今週」と同じ）' },
+  { key: 'tomorrow', label: '明日', cls: 'soon', title: '期限が明日の未完了のタスク' },
+  { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日・明日の分を含む。期限別の「今週」と同じ）' },
 ];
 const DueSummaryBar = ({ tasks, today }) => {
   const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);

@@ -66,7 +66,7 @@ test('daysBetween / relativeDays', () => {
   assert.equal(relativeDays(2), 'あと2日');
 });
 
-test('dueSummary: 超過・今日・7 日以内（今日を含む）を数え、完了・取り消し・期限なしは数えない', () => {
+test('dueSummary: 超過・今日・明日・7 日以内（今日・明日を含む）を数え、完了・取り消し・期限なしは数えない', () => {
   // group はサーバーの dueGroup（src/todo.ts）で付ける
   const t = (due: string | null, status = ' ') => ({ due, group: dueGroup(due, TODAY), status, checked: status === 'x' || status === 'X' });
   assert.deepEqual(
@@ -85,10 +85,10 @@ test('dueSummary: 超過・今日・7 日以内（今日を含む）を数え、
       ],
       TODAY,
     ),
-    { overdue: 2, today: 1, week: 3 },
+    { overdue: 2, today: 1, tomorrow: 1, week: 3 },
   );
   // 実在しない日付も、行の色と同じくサーバーの group で数える
-  assert.deepEqual(dueSummary([t('2026-02-31')], TODAY), { overdue: 1, today: 0, week: 0 });
-  assert.deepEqual(dueSummary([], TODAY), { overdue: 0, today: 0, week: 0 });
-  assert.deepEqual(dueSummary(null, TODAY), { overdue: 0, today: 0, week: 0 });
+  assert.deepEqual(dueSummary([t('2026-02-31')], TODAY), { overdue: 1, today: 0, tomorrow: 0, week: 0 });
+  assert.deepEqual(dueSummary([], TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0 });
+  assert.deepEqual(dueSummary(null, TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0 });
 });
