@@ -6,42 +6,42 @@ const TODAY = '2026-12-02';
 
 test('dueLabel: 期限を過ぎていれば「N日超過」', () => {
   assert.deepEqual(dueLabel('2026-11-30', TODAY, false), {
-    date: '11/30',
+    date: '2026-11-30',
     rel: '2日超過',
-    text: '11/30・2日超過',
+    text: '2026-11-30・2日超過',
     title: '2026-11-30（2日超過）',
   });
 });
 
 test('dueLabel: 今日・明日', () => {
-  assert.equal(dueLabel('2026-12-02', TODAY, false)?.text, '12/02・今日');
-  assert.equal(dueLabel('2026-12-03', TODAY, false)?.text, '12/03・明日');
+  assert.equal(dueLabel('2026-12-02', TODAY, false)?.text, '2026-12-02・今日');
+  assert.equal(dueLabel('2026-12-03', TODAY, false)?.text, '2026-12-03・明日');
 });
 
-test('dueLabel: 2 日後以降は「あとN日」。日付は 0 埋めの MM/DD', () => {
+test('dueLabel: 2 日後以降は「あとN日」。日付は YYYY-MM-DD', () => {
   assert.deepEqual(dueLabel('2026-12-05', TODAY, false), {
-    date: '12/05',
+    date: '2026-12-05',
     rel: 'あと3日',
-    text: '12/05・あと3日',
+    text: '2026-12-05・あと3日',
     title: '2026-12-05（あと3日）',
   });
-  assert.equal(dueLabel('2026-12-14', TODAY, false)?.text, '12/14・あと12日');
+  assert.equal(dueLabel('2026-12-14', TODAY, false)?.text, '2026-12-14・あと12日');
 });
 
-test('dueLabel: 年が今日と違えば年を付ける（年またぎの日数も数える）', () => {
-  assert.equal(dueLabel('2027-01-05', TODAY, false)?.text, '2027/01/05・あと34日');
-  assert.equal(dueLabel('2025-12-30', TODAY, false)?.text, '2025/12/30・337日超過');
-  assert.equal(dueLabel('2027-01-01', '2026-12-31', false)?.text, '2027/01/01・明日');
+test('dueLabel: 年が今日と違っても同じ形（年またぎの日数も数える）', () => {
+  assert.equal(dueLabel('2027-01-05', TODAY, false)?.text, '2027-01-05・あと34日');
+  assert.equal(dueLabel('2025-12-30', TODAY, false)?.text, '2025-12-30・337日超過');
+  assert.equal(dueLabel('2027-01-01', '2026-12-31', false)?.text, '2027-01-01・明日');
 });
 
 test('dueLabel: 完了したタスクは日付だけ', () => {
   assert.deepEqual(dueLabel('2026-12-05', TODAY, true), {
-    date: '12/05',
+    date: '2026-12-05',
     rel: '',
-    text: '12/05',
+    text: '2026-12-05',
     title: '2026-12-05',
   });
-  assert.equal(dueLabel('2026-11-30', TODAY, true)?.text, '11/30');
+  assert.equal(dueLabel('2026-11-30', TODAY, true)?.text, '2026-11-30');
 });
 
 test('dueLabel: 期限なしは null', () => {

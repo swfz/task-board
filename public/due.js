@@ -1,4 +1,4 @@
-// 期限の表示（「12/05・あと3日」など）を作る純関数。
+// 期限の表示（「2026-12-05」「あと3日」など）を作る純関数。
 // 画面（app.js）と単体テスト（src/due.test.ts）の両方から読む。ビルドなしでブラウザから読むので素の JS にし、型は隣の due.d.ts に書く
 
 // 形式はサーバーの DATE_RE（src/todo.ts）と同じ。形式が合っていても実在しない日付（2026-02-31 など）は日付として扱わない
@@ -26,9 +26,9 @@ export const relativeDays = (n) => (n < 0 ? `${-n}日超過` : n === 0 ? '今日
 
 /**
  * 行の期限の表示。today はサーバーの日付（YYYY-MM-DD）。
- * - date: 今日と同じ年なら MM/DD、違う年なら YYYY/MM/DD
+ * - date: 期限の日付（YYYY-MM-DD のまま。年の違いで形を変えない）
  * - rel: 残り日数（完了したタスクは空）
- * - text: 画面に出す全体（「12/05・あと3日」、完了なら「12/05」）
+ * - text: 全体を 1 行で表した形（「2026-12-05・あと3日」、完了なら「2026-12-05」）
  * - title: ツールチップ用の完全な形（「2026-12-05（あと3日）」）
  * 期限が無ければ null。日付として読めない期限は、書かれたままを date に入れ、rel は空にする
  */
@@ -36,7 +36,7 @@ export const dueLabel = (due, today, checked) => {
   if (!due) return null;
   const n = daysBetween(today, due);
   if (Number.isNaN(n)) return { date: due, rel: '', text: due, title: due };
-  const date = due.slice(0, 4) === today.slice(0, 4) ? `${due.slice(5, 7)}/${due.slice(8, 10)}` : due.replaceAll('-', '/');
+  const date = due;
   const rel = checked ? '' : relativeDays(n);
   return { date, rel, text: rel ? `${date}・${rel}` : date, title: rel ? `${due}（${rel}）` : due };
 };
