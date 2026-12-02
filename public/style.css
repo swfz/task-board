@@ -809,7 +809,7 @@ body.row-resizing * {
   display: flex;
   gap: 6px;
   height: 30px;
-  margin-top: 8px;
+  margin-bottom: 6px;
 }
 .ctx-link-form input[type='url'] {
   flex: 2 1 0;

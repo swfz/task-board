@@ -651,9 +651,10 @@ const LINK_ICON_NODES = Object.fromEntries(
 
 /**
  * 参照リンク。サブ項目（carry-todos で繰り越されてきたものを含む）・Todo の行・コンテキスト・作業ログに書かれた URL を
- * 1 か所にまとめ、サービスのアイコン（link-icons.js）を付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える
+ * 1 か所にまとめ、サービスのアイコン（link-icons.js）を付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える。
+ * 見出しのすぐ下にリンクを足すフォームを置く（足した先はコンテキスト。ctxDirty はコンテキストの本文に未保存の変更があるか）
  */
-const RefLinks = ({ task, context }) => {
+const RefLinks = ({ task, context, ctxDirty, actions }) => {
   const links = useMemo(
     () =>
       collectLinks([
@@ -664,9 +665,10 @@ const RefLinks = ({ task, context }) => {
       ]),
     [task.children, task.body, context?.body, context?.log],
   );
-  if (!links.length) return html`<div class="sec-none"><h2>参照リンク</h2><div class="meta">なし</div></div>`;
   return html`<h2>参照リンク</h2>
-    <ul class="ref-links" data-ref-links>
+    <${ContextLinkForm} task=${task} context=${context} dirty=${ctxDirty} actions=${actions} />
+    ${links.length
+      ? html`<ul class="ref-links" data-ref-links>
       ${links.map((l) => {
         const k = linkKind(l.url);
         return html`<li key=${l.url}>
@@ -677,7 +679,8 @@ const RefLinks = ({ task, context }) => {
           <span class="ref-src">${l.sources.join('・')}</span>
         </li>`;
       })}
-    </ul>`;
+    </ul>`
+      : html`<div class="meta" data-ref-links-none>なし</div>`}`;
 };
 
 /**
@@ -722,13 +725,15 @@ const ContextLinkForm = ({ task, context, dirty, actions }) => {
   </form>`;
 };
 
-const ContextEditor = ({ task, context, actions }) => {
+/** onDirtyChange: 本文に未保存の変更があるかを親へ知らせる（参照リンクの追加フォームを押せなくするため） */
+const ContextEditor = ({ task, context, actions, onDirtyChange }) => {
   const serverBody = context?.body ?? '';
   const [draft, setDraft] = useState(serverBody);
   // 本文があるときはプレビューで開き、中のリンクをそのまま押せるようにする
   const [tab, setTab] = useState(serverBody ? 'preview' : 'edit');
   const [saveState, setSaveState] = useState('idle');
   const dirty = draft !== serverBody;
+  useEffect(() => onDirtyChange?.(dirty), [dirty]);
   const base = useRef(serverBody);
   // サーバー側の本文が変わったとき、編集していなければ取り込む
   useEffect(() => {
@@ -774,7 +779,6 @@ const ContextEditor = ({ task, context, actions }) => {
       <span class=${`save-state ${cls}`} data-save-state>${label}</span>
       <span class="meta">${context ? `更新 ${context.updated.slice(0, 16).replace('T', ' ')}` : '未作成'}</span>
     </div>
-    <${ContextLinkForm} task=${task} context=${context} dirty=${dirty} actions=${actions} />
   </div>`;
 };
 
@@ -923,6 +927,8 @@ const Timeline = ({ history, error, log, onRemove }) => {
 };
 
 const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
+  // コンテキストの本文に未保存の変更があるか（ContextEditor から受け取り、参照リンクの追加フォームに渡す）
+  const [ctxDirty, setCtxDirty] = useState(false);
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(task.body);
   const [due, setDue] = useState(task.due ?? '');
@@ -997,7 +1003,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
         <ul class="children">${task.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
       : html`<div class="sec-none"><h2>サブ項目</h2><div class="meta">なし</div></div>`}
 
-    <${RefLinks} task=${task} context=${context} />
+    <${RefLinks} task=${task} context=${context} ctxDirty=${ctxDirty} actions=${actions} />
 
     <h2>作業の時系列</h2>
     <${LogForm} today=${today} onAdd=${addLog} />
@@ -1009,7 +1015,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
       : html`<div class="sec-none"><h2>リンク先ノート</h2><div class="meta">なし</div></div>`}
 
     <h2>コンテキスト（ローカル）</h2>
-    <${ContextEditor} task=${task} context=${context} actions=${actions} />
+    <${ContextEditor} task=${task} context=${context} actions=${actions} onDirtyChange=${setCtxDirty} />
   </div>`;
 };
 
