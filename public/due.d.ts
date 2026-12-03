@@ -8,6 +8,7 @@ export interface DueLabel {
 export declare const daysBetween: (from: string, to: string) => number;
 export declare const relativeDays: (n: number) => string;
 export declare const dueLabel: (due: string | null, today: string, checked: boolean) => DueLabel | null;
+export declare const tomorrowSpan: (today: string) => number;
 export declare const isNearDue: (due: string | null, today: string) => boolean;
 export interface DueSummary {
   overdue: number;

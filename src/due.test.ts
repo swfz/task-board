@@ -5,6 +5,7 @@ import {
   dueLabel,
   dueSummary,
   isNearDue,
+  tomorrowSpan,
   matchesAnyDueFilter,
   matchesDueFilter,
   relativeDays,
@@ -140,4 +141,32 @@ test('dueSummary: 超過・今日・明日・7 日以内（今日・明日を含
   assert.deepEqual(dueSummary([t('2026-02-31')], TODAY), { overdue: 1, today: 0, tomorrow: 0, week: 0, none: 0 });
   assert.deepEqual(dueSummary([], TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0, none: 0 });
   assert.deepEqual(dueSummary(null, TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0, none: 0 });
+});
+
+test('tomorrowSpan / 明日の区分: 翌営業日まで（金曜は土・日・月、土曜は日・月、日曜は月）', () => {
+  // 2026-12-04 は金曜（前後に祝日なし）
+  assert.equal(tomorrowSpan('2026-12-02'), 1); // 水
+  assert.equal(tomorrowSpan('2026-12-04'), 3); // 金
+  assert.equal(tomorrowSpan('2026-12-05'), 2); // 土
+  assert.equal(tomorrowSpan('2026-12-06'), 1); // 日
+  assert.equal(tomorrowSpan('2026-02-31'), 1);
+  const FRI = '2026-12-04';
+  const t = (due: string) => ({ due, group: dueGroup(due, FRI), status: ' ', checked: false });
+  const days = ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08'];
+  assert.deepEqual(days.filter((d) => matchesDueFilter(t(d), 'tomorrow', FRI)), ['2026-12-05', '2026-12-06', '2026-12-07']);
+  assert.deepEqual(days.filter((d) => isNearDue(d, FRI)), ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']);
+  assert.deepEqual(dueSummary(days.map(t), FRI), { overdue: 0, today: 1, tomorrow: 3, week: 5, none: 0 });
+});
+
+test('tomorrowSpan / 明日の区分: 祝日もとばして翌営業日まで', () => {
+  assert.equal(tomorrowSpan('2026-05-01'), 6); // 金。土・日・5/4〜5/6（祝日・振替休日）をとばして 5/7（木）まで
+  assert.equal(tomorrowSpan('2026-07-17'), 4); // 金。7/20（海の日）をとばして 7/21（火）まで
+  assert.equal(tomorrowSpan('2026-09-18'), 6); // 金。9/21〜9/23（敬老の日・国民の休日・秋分の日）をとばして 9/24（木）まで
+  assert.equal(tomorrowSpan('2026-02-10'), 2); // 火。2/11（建国記念の日）をとばして 2/12（木）まで
+  assert.equal(tomorrowSpan('2026-12-30'), 1); // 水。年末年始は祝日でないので 12/31 まで
+  const FRI = '2026-07-17';
+  const t = (due: string) => ({ due, group: dueGroup(due, FRI), status: ' ', checked: false });
+  const days = ['2026-07-17', '2026-07-20', '2026-07-21', '2026-07-22'];
+  assert.deepEqual(days.filter((d) => matchesDueFilter(t(d), 'tomorrow', FRI)), ['2026-07-20', '2026-07-21']);
+  assert.deepEqual(days.filter((d) => isNearDue(d, FRI)), ['2026-07-17', '2026-07-20', '2026-07-21']);
 });

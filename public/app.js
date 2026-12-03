@@ -492,7 +492,7 @@ const DueCell = ({ task, today, actions }) => {
   const overdue = task.group === 'overdue' && !task.checked;
   // 期限まで 7 日以内（期限別の「今週」と同じ区切り）は黄にする。完了したタスクは色を付けない
   const soon = task.group === 'week' && !task.checked;
-  // 期限が今日・明日のものはオレンジ（黄の中でも差し迫ったものを見分ける）
+  // 期限が今日・明日（翌営業日まで。土日・祝日をとばす）のものはオレンジ（黄の中でも差し迫ったものを見分ける）
   const near = soon && isNearDue(task.due, today);
   const label = dueLabel(task.due, today, task.checked);
   return html`<span
@@ -705,7 +705,7 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions, added })
 const SUMMARY_ITEMS = [
   { key: 'overdue', label: '超過', cls: 'overdue', title: '期限を過ぎた未完了のタスク' },
   { key: 'today', label: '今日', cls: 'near', title: '期限が今日の未完了のタスク' },
-  { key: 'tomorrow', label: '明日', cls: 'near', title: '期限が明日の未完了のタスク' },
+  { key: 'tomorrow', label: '明日', cls: 'near', title: '期限が明日の未完了のタスク（翌営業日まで。金曜は月曜まで、土曜は日・月曜を含み、祝日・振替休日・国民の休日もとばす）' },
   { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日・明日の分を含む。期限別の「今週」と同じ）' },
   { key: 'none', label: '期限なし', cls: 'plain', title: '期限の無い未完了のタスク（期限別の「期限なし」と同じ）' },
 ];
