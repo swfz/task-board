@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { daysBetween, dueLabel, dueSummary, isNearDue, matchesDueFilter, relativeDays } from '../public/due.js';
+import {
+  daysBetween,
+  dueLabel,
+  dueSummary,
+  isNearDue,
+  matchesAnyDueFilter,
+  matchesDueFilter,
+  relativeDays,
+  toggleDueFilter,
+} from '../public/due.js';
 import { dueGroup } from './todo.ts';
 
 const TODAY = '2026-12-02';
@@ -67,6 +76,18 @@ test('matchesDueFilter: 件数と同じ区分で絞り込む', () => {
   assert.equal(matchesDueFilter(t('2026-12-02', 'x'), 'today', TODAY), false);
   assert.equal(matchesDueFilter(t('2026-11-30', '-'), 'overdue', TODAY), false);
   assert.equal(matchesDueFilter(t('2026-12-02'), null, TODAY), false);
+});
+
+test('matchesAnyDueFilter / toggleDueFilter: 複数の区分はどれかに入れば残す（OR）。切り替えは DUE_FILTERS の順', () => {
+  const t = (due: string | null) => ({ due, group: dueGroup(due, TODAY), status: ' ', checked: false });
+  const days = ['2026-11-30', '2026-12-02', '2026-12-03', '2026-12-09', '2026-12-10'];
+  assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), ['today', 'tomorrow'], TODAY)), ['2026-12-02', '2026-12-03']);
+  assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), ['overdue', 'today'], TODAY)), ['2026-11-30', '2026-12-02']);
+  assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), [], TODAY)), []);
+  assert.deepEqual(toggleDueFilter([], 'tomorrow'), ['tomorrow']);
+  assert.deepEqual(toggleDueFilter(['tomorrow'], 'today'), ['today', 'tomorrow']);
+  assert.deepEqual(toggleDueFilter(['today', 'tomorrow'], 'today'), ['tomorrow']);
+  assert.deepEqual(toggleDueFilter(['tomorrow'], 'tomorrow'), []);
 });
 
 test('isNearDue: 今日と明日だけ', () => {

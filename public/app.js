@@ -25,7 +25,7 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
-import { daysBetween, dueLabel, dueSummary, isNearDue, matchesDueFilter } from './due.js';
+import { daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, toggleDueFilter } from './due.js';
 import { doneSummary, weeklyTotals } from './done.js';
 import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
 import { LINK_ICONS } from './link-icons.js';
@@ -746,8 +746,11 @@ const DoneHistory = ({ done, onClose }) => {
   </div>`;
 };
 
-/** 件数はボタンで、押すとその区分のタスクだけに一覧を絞る（もう一度押すと解除）。filter は選んでいる区分か null */
-const DueSummaryBar = ({ tasks, today, done, filter, onFilter }) => {
+/**
+ * 期限の区分の件数はボタンで、押すたびにその区分を絞り込みに足す・外す（複数選べる。選んだ区分のどれかに入るタスクを出す）。
+ * filter は選んでいる区分の配列（空なら絞り込まない）
+ */
+const DueSummaryBar = ({ tasks, today, done, filter, onToggleFilter }) => {
   const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const toggleHistory = useCallback(() => setHistoryOpen((o) => !o), []);
@@ -757,11 +760,11 @@ const DueSummaryBar = ({ tasks, today, done, filter, onFilter }) => {
       (it) => html`<button
         type="button"
         key=${it.key}
-        class=${`due-summary-item${s && s[it.key] > 0 ? ` ${it.cls}` : ''}${filter === it.key ? ' active' : ''}`}
+        class=${`due-summary-item${s && s[it.key] > 0 ? ` ${it.cls}` : ''}${filter.includes(it.key) ? ' active' : ''}`}
         data-summary=${it.key}
-        aria-pressed=${filter === it.key}
-        title=${`${it.title}\nクリックで${filter === it.key ? '絞り込みを解除' : 'このタスクだけに絞り込む'}`}
-        onClick=${() => onFilter(filter === it.key ? null : it.key)}
+        aria-pressed=${filter.includes(it.key)}
+        title=${`${it.title}\nクリックで${filter.includes(it.key) ? '絞り込みから外す' : '絞り込みに加える（複数選べる）'}`}
+        onClick=${() => onToggleFilter(it.key)}
       >
         <span class="due-summary-label">${it.label}</span>
         <span class="due-summary-count">${s ? s[it.key] : '–'}</span>
@@ -1654,8 +1657,10 @@ const App = () => {
   // actions から今の選択と表示順を読むための ref（actions は 1 度だけ作るので、render の値を直接は読めない）
   const selRef = useRef({ picked: [], visible: [], primaryId: null });
   const [query, setQuery] = useState('');
-  // 一覧の上の件数を押して選んだ期限の区分（'overdue' / 'today' / 'tomorrow' / 'week'）。検索と同時に効く
-  const [dueFilter, setDueFilter] = useState(null);
+  // 一覧の上の件数を押して選んだ期限の区分（'overdue' / 'today' / 'tomorrow' / 'week' の配列。複数選ぶとどれかに入るものを出す）。
+  // 空なら絞り込まない。検索と同時に効く
+  const [dueFilter, setDueFilter] = useState([]);
+  const toggleDueFilterKey = useCallback((k) => setDueFilter((prev) => toggleDueFilter(prev, k)), []);
   const [view, setViewState] = useState(loadView);
   const setView = useCallback((v) => {
     setViewState(v);
@@ -2135,9 +2140,9 @@ const App = () => {
   const filtered = useMemo(() => {
     if (!state) return [];
     const q = query.trim().toLowerCase();
-    if (!q && !dueFilter) return state.tasks;
+    if (!q && dueFilter.length === 0) return state.tasks;
     return state.tasks.filter((t) =>
-      (!dueFilter || matchesDueFilter(t, dueFilter, state.today)) &&
+      (dueFilter.length === 0 || matchesAnyDueFilter(t, dueFilter, state.today)) &&
       (!q || [t.body, ...t.children, ...t.tags.map((x) => `#${x}`)].some((s) => s.toLowerCase().includes(q)))
     );
   }, [state?.tasks, state?.today, query, dueFilter]);
@@ -2176,7 +2181,7 @@ const App = () => {
     : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
   selRef.current = { picked: pickedIds, visible: visible.map((t) => t.id), primaryId: selectedTask?.id ?? null };
   // 並べ替えはノート順の表示で、検索欄が空で件数の絞り込みも無いときだけ
-  const movable = view === 'note' && query.trim() === '' && !dueFilter && !!state?.note;
+  const movable = view === 'note' && query.trim() === '' && dueFilter.length === 0 && !!state?.note;
   // 別のタスクを選んだら詳細ペインの中を先頭に戻す。1 カラム（スマホ幅）では詳細ペインまでスクロールする
   const detailRef = useRef(null);
   useEffect(() => {
@@ -2298,7 +2303,7 @@ const App = () => {
       ref=${mainRef}
     >
       <div class="panel list-panel" data-list ref=${listRef}>
-        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} done=${state?.done} filter=${dueFilter} onFilter=${setDueFilter} />
+        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} done=${state?.done} filter=${dueFilter} onToggleFilter=${toggleDueFilterKey} />
         <${AddForm} actions=${actions} disabled=${busy || !note} />
         <div class="view-switch" role="tablist" aria-label="一覧の表示">
           ${VIEWS.map((v) =>
