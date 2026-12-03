@@ -25,6 +25,8 @@ export interface ParsedTask {
   due: string | null;
   /** 行に書いた `[id:: x]` の値。無ければ null */
   taskId: string | null;
+  /** 行に書いた `[epic:: 名前]` の値（前後の空白を落とす）。無ければ null */
+  epic: string | null;
   blockId: string | null;
   links: string[];
   tags: string[];
@@ -36,6 +38,8 @@ const DUE_RE_G = /\s*\[due::[^\]]*\]/g;
 const TASK_ID_RE_ALL = /\[id::\s*([^\]]*?)\s*\]/g;
 const EMPTY_TASK_ID_RE = /\[id::\s*\]/;
 const TASK_ID_RE_G = /\s*\[id::[^\]]*\]/g;
+const EPIC_RE_ALL = /\[epic::\s*([^\]]*?)\s*\]/g;
+const EPIC_RE_G = /\s*\[epic::[^\]]*\]/g;
 const BLOCK_ID_RE = /\s+\^([A-Za-z0-9-]+)\s*$/;
 const LINK_RE = /\[\[([^\]]+?)\]\]/g;
 const TAG_RE = /(?:^|\s)#([^\s#\[\]]+)/g;
@@ -104,20 +108,25 @@ export const insertIndex = (lines: string[]): number | null => {
 };
 
 /**
- * 照合キー: チェック状態・[due:: ]・[id:: ]・行末 ^blockid・前後空白を除き、連続空白を 1 つにする。
- * ID を足しても外してもキーは変わらない
+ * 照合キー: チェック状態・[due:: ]・[id:: ]・[epic:: ]・行末 ^blockid・前後空白を除き、連続空白を 1 つにする。
+ * ID・エピックを足しても外してもキーは変わらない（コンテキストの紐付け・履歴の遡りが途切れない）
  */
 export const normalizeKey = (line: string): string =>
   line
     .replace(CHECKBOX_RE, '')
     .replace(DUE_RE_G, ' ')
     .replace(TASK_ID_RE_G, ' ')
+    .replace(EPIC_RE_G, ' ')
     .replace(BLOCK_ID_RE, '')
     .replace(/\s+/g, ' ')
     .trim();
 
 const stripMeta = (rest: string): string =>
-  rest.replace(DUE_RE_G, '').replace(TASK_ID_RE_G, '').replace(BLOCK_ID_RE, '').trim();
+  rest.replace(DUE_RE_G, '').replace(TASK_ID_RE_G, '').replace(EPIC_RE_G, '').replace(BLOCK_ID_RE, '').trim();
+
+/** 行の `[epic:: 名前]` の値。無ければ null。空の `[epic:: ]` は飛ばし、空でない最初の値を返す */
+export const epicOf = (line: string): string | null =>
+  [...line.matchAll(EPIC_RE_ALL)].map((m) => m[1]).find((v) => v !== '') ?? null;
 
 /** 行の `[id:: x]` の値。無ければ null。空の `[id:: ]` は飛ばし、空でない最初の値を返す */
 export const taskIdOf = (line: string): string | null =>
@@ -159,6 +168,7 @@ export const parseTask = (line: string): ParsedTask => {
     key: normalizeKey(line),
     due: due || null,
     taskId: taskIdOf(rest),
+    epic: epicOf(rest),
     blockId,
     links,
     tags,
@@ -181,11 +191,12 @@ export const toggleLine = (line: string, checked: boolean): string => {
 const assertNoFields = (body: string): void => {
   if (/\[due::/.test(body)) throw new InvalidInputError('期限は期限欄で設定してください');
   if (/\[id::/.test(body)) throw new InvalidInputError('ID は本文に書けません（自動で付けます）');
+  if (/\[epic::/.test(body)) throw new InvalidInputError('エピックはエピック欄で設定してください');
 };
 
 /**
- * 本文を差し替えた行。チェック状態・期限・ID・blockid は元の行のものを保つ。
- * 並びは「本文 [due:: ] [id:: ] ^blockid」。元の行に ID が無く newId があれば、その ID を付ける
+ * 本文を差し替えた行。チェック状態・エピック・期限・ID・blockid は元の行のものを保つ。
+ * 並びは「本文 [epic:: ] [due:: ] [id:: ] ^blockid」。元の行に ID が無く newId があれば、その ID を付ける
  */
 export const editBodyLine = (line: string, newBody: string, newId?: string): string => {
   assertSingleLine(newBody, '本文');
@@ -197,6 +208,7 @@ export const editBodyLine = (line: string, newBody: string, newId?: string): str
   const t = parseTask(line);
   const id = t.taskId ?? newId ?? null;
   let out = `${m[0]} ${body}`;
+  if (t.epic !== null) out += ` [epic:: ${t.epic}]`;
   if (t.due !== null) out += ` [due:: ${t.due}]`;
   if (id) out += ` [id:: ${id}]`;
   if (t.blockId) out += ` ^${t.blockId}`;
@@ -226,6 +238,49 @@ export const setDueLine = (line: string, due: string | null, newId?: string): st
   return newId ? withTaskId(out, newId) : out;
 };
 
+/** エピック名に使えない文字（欄の区切りの `]`・`[` と改行） */
+const EPIC_BAD_RE = /[\[\]\r\n]/;
+
+/** 入力されたエピック名を検証して前後の空白を落とす。空なら null（外す）。不正なら InvalidInputError */
+export const normalizeEpic = (input: string | null): string | null => {
+  const s = (input ?? '').trim().replace(/\s+/g, ' ');
+  if (!s) return null;
+  if (EPIC_BAD_RE.test(s)) throw new InvalidInputError('エピック名に [ ] と改行は使えません');
+  if (s.length > 80) throw new InvalidInputError('エピック名は 80 文字までにしてください');
+  return s;
+};
+
+/**
+ * エピックを設定・変更・削除した行。既存の [epic:: ] はその位置で置き換え（2 つ目以降は消す）、
+ * 無ければ本文とタグの後ろ（[due:: ]・[id:: ]・行末の ^blockid の手前）に入れる。
+ * 元の行に ID が無く newId があれば、その ID も付ける。変更が無ければ元の行をそのまま返す
+ */
+export const setEpicLine = (line: string, epic: string | null, newId?: string): string => {
+  if (!CHECKBOX_RE.test(line)) throw new InvalidInputError('チェックボックス行ではありません');
+  const name = normalizeEpic(epic);
+  let out: string;
+  if (name === null) {
+    out = line.replace(/[ \t]*\[epic::[^\]]*\]/g, '');
+  } else if (/\[epic::/.test(line)) {
+    let first = true;
+    out = line.replace(/([ \t]*)\[epic::[^\]]*\]/g, (_m, sp: string) => {
+      if (!first) return '';
+      first = false;
+      return `${sp}[epic:: ${name}]`;
+    });
+  } else {
+    const m = line.match(CHECKBOX_RE)!;
+    const rest = line.slice(m[0].length);
+    const at = metaStart(rest);
+    out = at !== null
+      ? `${m[0]}${rest.slice(0, at)} [epic:: ${name}]${rest.slice(at)}`
+      : `${line.replace(/[ \t]+$/, '')} [epic:: ${name}]`;
+  }
+  if (out === line) return line;
+  if (!parseTask(out).body) throw new InvalidInputError('本文の無い行にはエピックを付けられません');
+  return newId ? withTaskId(out, newId) : out;
+};
+
 /** タグ 1 つに使える文字（TAG_RE の本体と同じ。空白・`#`・`[`・`]` を含まない） */
 const TAG_BODY_RE = /^[^\s#\[\]]+$/;
 
@@ -239,18 +294,18 @@ export const normalizeTag = (input: string): string => {
 /** 同じ長さの空白で塗る（位置を保ったまま、リンクや期限・ID の欄の中を照合の対象から外す） */
 const blank = (s: string, re: RegExp): string => s.replace(re, (m) => ' '.repeat(m.length));
 
-/** 行末のメタ欄（`[due:: ]` / `[id:: ]` / `^blockid`）が始まる位置。前の空白を含む。無ければ null */
-const metaStart = (rest: string): number | null => {
-  const at = [/[ \t]*\[due::[^\]]*\]/, /[ \t]*\[id::[^\]]*\]/, BLOCK_ID_RE]
+/** 行末のメタ欄（`[epic:: ]` / `[due:: ]` / `[id:: ]` / `^blockid`）が始まる位置。前の空白を含む。無ければ null */
+function metaStart(rest: string): number | null {
+  const at = [/[ \t]*\[epic::[^\]]*\]/, /[ \t]*\[due::[^\]]*\]/, /[ \t]*\[id::[^\]]*\]/, BLOCK_ID_RE]
     .map((re) => rest.match(re)?.index)
     .filter((i) => i !== undefined);
   return at.length ? Math.min(...at) : null;
-};
+}
 
 const removeTag = (rest: string, tag: string): string => {
   for (;;) {
     // リンクの中の `#`（[[note#見出し]]）と、期限・ID の欄は対象にしない。parseTask と同じく、リンクは空白として扱う
-    const masked = blank(blank(rest, LINK_RE), /\[(?:due|id)::[^\]]*\]/g);
+    const masked = blank(blank(rest, LINK_RE), /\[(?:due|id|epic)::[^\]]*\]/g);
     const m = [...masked.matchAll(TAG_RE)].find((x) => x[1] === tag);
     if (!m || m.index === undefined) return rest;
     const end = m.index + m[0].length;

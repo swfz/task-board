@@ -4,6 +4,7 @@ import {
   dueGroup,
   editBodyLine,
   editTagsLine,
+  epicOf,
   insertIndex,
   InvalidInputError,
   newTaskLine,
@@ -11,6 +12,7 @@ import {
   normalizeTag,
   parseTask,
   setDueLine,
+  setEpicLine,
   stripTaskId,
   taskIdOf,
   todoBlocks,
@@ -266,4 +268,41 @@ test('editTagsLine: タグを変えると照合キーが変わる。ID が無け
   assert.equal(normalizeKey(a), 'a #t');
   assert.deepEqual(parseTask(a).tags, ['t']);
   assert.equal(editTagsLine('- [ ] a [id:: k7m2qx]', ['t'], [], 'zzzzzz'), '- [ ] a #t [id:: k7m2qx]');
+});
+
+// ---- エピック（[epic:: 名前]） ----
+
+test('parseTask / normalizeKey: [epic:: ] をエピックとして取り出し、本文の表示と照合キーからは除く', () => {
+  const t = parseTask('- [ ] 移行手順書を書く #db [epic:: DB移行] [due:: 2026-12-10] [id:: a1b2c3] ^blk');
+  assert.equal(t.epic, 'DB移行');
+  assert.equal(t.body, '移行手順書を書く #db');
+  assert.deepEqual(t.tags, ['db']);
+  assert.equal(t.key, normalizeKey('- [ ] 移行手順書を書く #db [due:: 2026-12-10]'));
+  assert.equal(parseTask('- [ ] a').epic, null);
+  assert.equal(epicOf('- [ ] a [epic:: ] [epic::  B  ]'), 'B');
+});
+
+test('setEpicLine: 本文・タグの後ろ（期限・ID・blockid の手前）に足し、既存はその位置で置き換え、空なら外す', () => {
+  assert.equal(setEpicLine('- [ ] a #t', 'X'), '- [ ] a #t [epic:: X]');
+  assert.equal(setEpicLine('- [ ] a [due:: 2026-12-01] [id:: k] ^b', 'X'), '- [ ] a [epic:: X] [due:: 2026-12-01] [id:: k] ^b');
+  assert.equal(setEpicLine('- [x] a ^b', ' 新  規 '), '- [x] a [epic:: 新 規] ^b');
+  assert.equal(setEpicLine('- [ ] a [epic:: X] [due:: 2026-12-01]', 'Y'), '- [ ] a [epic:: Y] [due:: 2026-12-01]');
+  assert.equal(setEpicLine('- [ ] a [epic:: X] [epic:: Z]', 'Y'), '- [ ] a [epic:: Y]');
+  assert.equal(setEpicLine('- [ ] a [epic:: X] [due:: 2026-12-01]', null), '- [ ] a [due:: 2026-12-01]');
+  assert.equal(setEpicLine('- [ ] a [epic:: X]', '  '), '- [ ] a');
+  // 変更が無ければ元の行のまま（ID も付けない）
+  assert.equal(setEpicLine('- [ ] a [epic:: X]', 'X', 'n1'), '- [ ] a [epic:: X]');
+  assert.equal(setEpicLine('- [ ] a', null, 'n1'), '- [ ] a');
+  // 変更があり ID が無ければ newId を付ける
+  assert.equal(setEpicLine('- [ ] a', 'X', 'n1'), '- [ ] a [epic:: X] [id:: n1]');
+  assert.throws(() => setEpicLine('- [ ] a', 'a]b'), InvalidInputError);
+  assert.throws(() => setEpicLine('本文', 'X'), InvalidInputError);
+});
+
+test('エピックがあっても、期限・タグ・本文の編集はエピックを保つ', () => {
+  assert.equal(setDueLine('- [ ] a [epic:: X]', '2026-12-01'), '- [ ] a [epic:: X] [due:: 2026-12-01]');
+  assert.equal(editTagsLine('- [ ] a [epic:: X] [due:: 2026-12-01]', ['t'], []), '- [ ] a #t [epic:: X] [due:: 2026-12-01]');
+  assert.equal(editTagsLine('- [ ] a #t [epic:: X]', [], ['t']), '- [ ] a [epic:: X]');
+  assert.equal(editBodyLine('- [ ] a [epic:: X] [due:: 2026-12-01] [id:: k]', 'b'), '- [ ] b [epic:: X] [due:: 2026-12-01] [id:: k]');
+  assert.throws(() => editBodyLine('- [ ] a', 'b [epic:: X]'), InvalidInputError);
 });

@@ -10,12 +10,16 @@ import type { Vault } from './vault.ts';
 import type { DoneStats } from './stats.ts';
 import { DONE_DAYS, DONE_LOOKBACK_DAYS, doneStats } from './stats.ts';
 import { mapLimit } from './pool.ts';
+import type { EpicSummary } from './epics.ts';
+import { epicStats } from './epics.ts';
 
 export const PAST_DONE_DAYS = 14;
 /** 完了の件数を数えるときに同時に読むノートの数 */
 const DONE_READ_CONCURRENCY = 8;
 /** 完了の推移で受け付ける最長の日数（1 年と少し） */
 export const DONE_HISTORY_MAX_DAYS = 400;
+/** エピックの進み具合を数えるときに遡るノートの上限（作業の時系列の MAX_NOTES と同じ） */
+export const EPIC_MAX_NOTES = 400;
 const LINK_CACHE_MS = 30_000;
 
 export interface LinkInfo {
@@ -37,6 +41,8 @@ export interface TaskView {
   group: DueGroup;
   /** 行の `[id:: ]`。無ければ null */
   taskId: string | null;
+  /** 行の `[epic:: ]`。無ければ null */
+  epic: string | null;
   /** 同じ ID が 2 行以上に書かれている（先頭の行だけを ID で紐付ける） */
   duplicateId: boolean;
   blockId: string | null;
@@ -163,6 +169,28 @@ export class Board {
     return this.doneStats(this.today(), days);
   }
 
+  /**
+   * エピックごとの進み具合（一覧の「エピック別」の見出し用）。表示中のノートから過去へ最大 EPIC_MAX_NOTES 件を読み、
+   * epicStats（src/epics.ts）で数える。直列キューには入れない（読むだけ）。readNote は mtime が同じ間はキャッシュを返す
+   */
+  async epics(noteDate: string): Promise<EpicSummary[]> {
+    const dates = (await this.vault.listDates())
+      .filter((d) => d <= noteDate)
+      .reverse()
+      .slice(0, EPIC_MAX_NOTES);
+    const notes = await mapLimit(dates, DONE_READ_CONCURRENCY, async (d) => {
+      const note = await this.vault.readNote(d);
+      return {
+        date: d,
+        tasks: todoBlocks(note.lines).map((b) => {
+          const t = parseTask(b.raw);
+          return { status: t.status, key: t.key, taskId: t.taskId, epic: t.epic, due: t.due, body: t.body };
+        }),
+      };
+    });
+    return epicStats(notes);
+  }
+
   /** 直列キューの中から呼ぶこと */
   async rebuild(): Promise<BoardState> {
     const today = this.today();
@@ -188,6 +216,7 @@ export class Board {
           due: t.due,
           group: dueGroup(t.due, today),
           taskId: t.taskId,
+          epic: t.epic,
           duplicateId: false,
           blockId: t.blockId,
           links,
