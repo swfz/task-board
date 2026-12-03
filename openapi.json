@@ -1,0 +1,408 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "task-board API",
+    "version": "1.0.0",
+    "description": "Obsidian のデイリーノートの Todo と、タスク・エピックごとのローカルのコンテキスト（Markdown 本文と作業ログ）を扱うローカル API。127.0.0.1 だけで待ち受ける。\n\n- Host ヘッダは 127.0.0.1:PORT か localhost:PORT のみ受け付ける（それ以外は 403）\n- POST は Origin ヘッダが自分自身（http://127.0.0.1:PORT など）で、Content-Type が application/json のときだけ受け付ける（それ以外は 403 / 415）\n- タスクの書き込み先は常に『表示中のノート』（GET /api/state の note.date。今日以前で最も新しいデイリーノート）。今日の日付とは限らない\n- エラーは { error: string } を返す。409 は対象の行やコンテキストが読んだ後に変わったことを表し、状態を取り直して再実行する\n- 外部から本文を足すときは POST /api/context/append を使う。POST /api/context と /api/epic/context は全文置換なので、画面と同時に使うと内容を失いうる"
+  },
+  "servers": [{ "url": "http://127.0.0.1:48731" }],
+  "paths": {
+    "/api/openapi.json": {
+      "get": {
+        "summary": "この API 定義",
+        "responses": { "200": { "description": "OpenAPI 3.1 の定義（このファイル）" } }
+      }
+    },
+    "/api/state": {
+      "get": {
+        "summary": "表示中のノートのタスク一覧とコンテキスト",
+        "description": "表示中のノートの Todo（トップレベルのタスク）と、すべてのタスクのコンテキスト・エピックのコンテキストを返す。v を付けないとサーバーはファイルを読み直してから返す。v に前回の version を渡すと、変化が無ければ { version, unchanged: true } だけを返す（画面のポーリング用）。",
+        "parameters": [
+          { "name": "v", "in": "query", "required": false, "schema": { "type": "integer" }, "description": "前回の version。省略か -1 で読み直して全体を返す" }
+        ],
+        "responses": {
+          "200": {
+            "description": "状態",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BoardState" } } }
+          }
+        }
+      }
+    },
+    "/api/task/history": {
+      "get": {
+        "summary": "タスクの作業の時系列",
+        "parameters": [
+          { "name": "key", "in": "query", "required": true, "schema": { "type": "string" }, "description": "タスクの照合キー（tasks[].key）" },
+          { "name": "taskId", "in": "query", "required": false, "schema": { "type": "string" }, "description": "行の ID（あれば ID で遡る）" }
+        ],
+        "responses": { "200": { "description": "履歴" }, "404": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/added": {
+      "get": { "summary": "表示中のノートの各行の追加日", "responses": { "200": { "description": "{ noteDate, added }" } } }
+    },
+    "/api/epics": {
+      "get": { "summary": "エピックごとの進み具合", "responses": { "200": { "description": "{ noteDate, epics }" } } }
+    },
+    "/api/done": {
+      "get": {
+        "summary": "完了の推移",
+        "parameters": [{ "name": "days", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 7, "maximum": 400, "default": 91 } }],
+        "responses": { "200": { "description": "日ごとの完了数" } }
+      }
+    },
+    "/api/note": {
+      "get": {
+        "summary": "Vault 配下のノートを読む（リンク先のプレビュー）",
+        "parameters": [{ "name": "path", "in": "query", "required": true, "schema": { "type": "string" }, "description": "Vault からの相対パス。.. やドットで始まる要素は読まない" }],
+        "responses": { "200": { "description": "{ path, content }" }, "404": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/context/append": {
+      "post": {
+        "summary": "タスクかエピックのコンテキストへ節を追記し、作業ログを 1 行残す",
+        "description": "既存の本文は 1 文字も変えず、末尾に空行を挟んで次の節を足す。\n\n```\n<!-- task-context:<marker> -->\n## <title>（<date>）\n<body>\n- 出典: <source>   ← source を渡したときだけ\n```\n\n- marker は sha1(title + \"\\n\" + body) の 16 進の先頭 10 桁（body は前後の改行を除いたもの。中の改行コードはそのままなので LF と CRLF では別の marker になる。date と source は含めない）\n- 冪等: 同じ marker が本文に既にあれば本文は変えない（appended: false）。日付を変えて再実行しても増えない\n- 作業ログ: log を省略すると『<title>を登録』。本文を追記したとき、または log を明示したときだけ、同じ日・同じ文が無ければ足す。null なら残さない\n- タスクの解決はサーバーがファイルを読み直した一覧で行う。target.taskId は表示中のノートの行の ID。target の { date, line, original } は GET /api/state の note.date と tasks[].line / tasks[].raw をそのまま渡す（行が変わっていれば 409）。行に ID が無ければ付ける\n- コンテキストがあるタスクはそれへ足す。無ければ行の ID 付きで新しく作る。本文が同じ別のコンテキスト（未紐付け・削除済みなど）を拾うことは無い\n- 同じ ID が複数の行に書かれているタスクは 409\n- エピックは、表示中のノートの [epic:: ] か既存のエピックのコンテキストの名前だけ。以前の名前を渡すと 400（今の名前を案内）。どちらにも無い名前は 404。新しく作るときは target.createEpic: true",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppendRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "追記の結果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["result"],
+                  "properties": { "result": { "$ref": "#/components/schemas/AppendResult" } }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "422": { "description": "コンテキストの log が手で壊されていて読めない（ファイルを直す）", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/task/add": {
+      "post": {
+        "summary": "表示中のノートの Todo にタスクを追加する",
+        "description": "表示中のノート（date）の ## Todo の末尾に `- [ ] <body> [due:: <due>] [id:: <新しい ID>]` を足す。行の ID はサーバーが採番する。冪等ではない（同じ内容で 2 回呼ぶと 2 行できる）。応答は新しい状態で、追加した行は tasks のうち呼ぶ前に無かった taskId の行。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["date", "body"],
+                "properties": {
+                  "date": { "type": "string", "format": "date", "description": "表示中のノートの日付（GET /api/state の note.date）" },
+                  "body": { "type": "string", "description": "タスクの本文。改行・[due::・[id:: は書けない（400）" },
+                  "due": { "type": ["string", "null"], "format": "date", "description": "期限（YYYY-MM-DD）。任意" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "新しい状態", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BoardState" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/context": {
+      "post": {
+        "summary": "タスクのコンテキストの本文を保存する（全文置換）",
+        "description": "本文を body で丸ごと置き換える（画面の保存）。追記には /api/context/append を使う。id があればそのコンテキスト。無ければ key で、今の一覧のどの行にも紐付いていないコンテキストを探し、無ければ作る。id なしで送ったとき、task の行の ID と同じ taskId のコンテキストが既にあれば 409（読んだ後にほかから作られた）。task（{ date, line, original }）を渡すと、行に ID が無ければ付ける。expectedUpdated（id と一緒に指定）を渡すと、今の updated と違えば 409。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["body"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "key": { "type": "string" },
+                  "task": { "$ref": "#/components/schemas/LineTarget" },
+                  "body": { "type": "string" },
+                  "expectedUpdated": { "type": ["string", "null"], "description": "読んだときの updated。違えば 409（任意。null は指定なし）" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/context/log": {
+      "post": {
+        "summary": "タスクの作業ログを 1 件足す",
+        "description": "id か key（+ task）でコンテキストを決める（無ければ本文の空のコンテキストを作る）。同じ日・同じ文でも重複を確かめずに足す。",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["date", "text"], "properties": { "id": { "type": "string" }, "key": { "type": "string" }, "task": { "$ref": "#/components/schemas/LineTarget" }, "date": { "type": "string", "format": "date" }, "text": { "type": "string" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "422": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/context/log/delete": {
+      "post": {
+        "summary": "タスクの作業ログを 1 件消す",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["id", "logId"], "properties": { "id": { "type": "string" }, "logId": { "type": "string" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "404": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/context/discard": {
+      "post": {
+        "summary": "未紐付けのコンテキストを片付ける（deleted にする。ファイルは消さない）",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/context/rebind": {
+      "post": {
+        "summary": "未紐付けのコンテキストを今のタスクへ紐付け直す",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["id", "taskId"], "properties": { "id": { "type": "string" }, "taskId": { "type": "string", "description": "tasks[].id（行の ID ではなく、一覧の中での識別子）" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/toggle": {
+      "post": {
+        "summary": "完了・未完了を切り替える",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/LineTarget" }, { "type": "object", "required": ["checked"], "properties": { "checked": { "type": "boolean" } } }] } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/body": {
+      "post": {
+        "summary": "タスクの本文を書き換える（行に ID が無ければ付ける）",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/LineTarget" }, { "type": "object", "required": ["body"], "properties": { "body": { "type": "string" } } }] } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/due": {
+      "post": {
+        "summary": "期限を設定・解除する",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/LineTarget" }, { "type": "object", "properties": { "due": { "type": ["string", "null"], "format": "date" } } }] } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/epic": {
+      "post": {
+        "summary": "エピックを付ける・外す",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/LineTarget" }, { "type": "object", "properties": { "epic": { "type": ["string", "null"] } } }] } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/tags": {
+      "post": {
+        "summary": "タグを付け外しする",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/LineTarget" }, { "type": "object", "properties": { "add": { "type": "array", "items": { "type": "string" } }, "remove": { "type": "array", "items": { "type": "string" } } } }] } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/delete": {
+      "post": {
+        "summary": "タスクをサブ項目ごと消す（紐付いていたコンテキストは deleted にする）",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "allOf": [{ "$ref": "#/components/schemas/LineTarget" }, { "type": "object", "required": ["children"], "properties": { "children": { "type": "array", "items": { "type": "string" } } } }] } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/delete-many": {
+      "post": {
+        "summary": "複数のタスクをまとめて消す",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["date", "blocks"], "properties": { "date": { "type": "string", "format": "date" }, "blocks": { "type": "array", "items": { "$ref": "#/components/schemas/BlockRef" } } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/assign-ids": {
+      "post": {
+        "summary": "表示中のノートの ID の無いタスクにまとめて ID を付ける",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["date", "blocks"], "properties": { "date": { "type": "string", "format": "date" }, "blocks": { "type": "array", "items": { "$ref": "#/components/schemas/BlockRef" }, "description": "画面で見ていた全ブロック" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/move": {
+      "post": {
+        "summary": "タスクを 1 つ上下に動かす",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["date", "direction", "task", "neighbor"], "properties": { "date": { "type": "string", "format": "date" }, "direction": { "enum": ["up", "down"] }, "task": { "$ref": "#/components/schemas/BlockRef" }, "neighbor": { "$ref": "#/components/schemas/BlockRef" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/task/reorder": {
+      "post": {
+        "summary": "タスクを並べ替える",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["date", "blocks", "order"], "properties": { "date": { "type": "string", "format": "date" }, "blocks": { "type": "array", "items": { "$ref": "#/components/schemas/BlockRef" } }, "order": { "type": "array", "items": { "type": "integer" } } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/epic/context": {
+      "post": {
+        "summary": "エピックの背景・目的を保存する（全文置換）",
+        "description": "本文を body で丸ごと置き換える。追記には /api/context/append（target.epic）を使う。無ければ作る。id を渡すと、その名前のコンテキストでなければ 409。expectedUpdated（id と一緒に指定）を渡すと、今の updated と違えば 409。",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name", "body"], "properties": { "name": { "type": "string" }, "id": { "type": "string" }, "body": { "type": "string" }, "expectedUpdated": { "type": ["string", "null"], "description": "読んだときの updated。違えば 409（任意。null は指定なし）" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/epic/log": {
+      "post": {
+        "summary": "エピックの作業ログを 1 件足す（重複は確かめない）",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name", "date", "text"], "properties": { "name": { "type": "string" }, "id": { "type": "string" }, "date": { "type": "string", "format": "date" }, "text": { "type": "string" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/epic/log/delete": {
+      "post": {
+        "summary": "エピックの作業ログを 1 件消す",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["id", "logId"], "properties": { "id": { "type": "string" }, "logId": { "type": "string" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "404": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/epic/rename": {
+      "post": {
+        "summary": "エピックの名前を変える（表示中のノートの行とコンテキストの名前）",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name", "to", "date"], "properties": { "name": { "type": "string" }, "to": { "type": "string" }, "date": { "type": "string", "format": "date" } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/State" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" } }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Error": { "description": "エラー", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "State": { "description": "書き込み後の新しい状態", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BoardState" } } } }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": { "error": { "type": "string" }, "conflict": { "type": "boolean", "description": "409 で状態を取り直せば解消するもの" } }
+      },
+      "LineTarget": {
+        "type": "object",
+        "description": "対象の行。書く直前に読み直し、行が一致しなければ 409",
+        "required": ["date", "line", "original"],
+        "properties": {
+          "date": { "type": "string", "format": "date", "description": "表示中のノートの日付（note.date）" },
+          "line": { "type": "integer", "minimum": 0, "description": "tasks[].line（ファイルの行番号。0 始まり）" },
+          "original": { "type": "string", "description": "tasks[].raw（元の行の全文）" }
+        }
+      },
+      "BlockRef": {
+        "type": "object",
+        "required": ["line", "original", "children"],
+        "properties": { "line": { "type": "integer" }, "original": { "type": "string" }, "children": { "type": "array", "items": { "type": "string" } } }
+      },
+      "AppendRequest": {
+        "type": "object",
+        "required": ["target", "title", "body", "date"],
+        "properties": {
+          "target": {
+            "description": "追記先。次のどれか 1 つ",
+            "oneOf": [
+              { "type": "object", "required": ["taskId"], "properties": { "taskId": { "type": "string", "description": "行の ID（tasks[].taskId）" } }, "additionalProperties": false },
+              { "$ref": "#/components/schemas/LineTarget" },
+              {
+                "type": "object",
+                "required": ["epic"],
+                "properties": {
+                  "epic": { "type": "string", "description": "エピック名（前後の空白・連続する空白はまとめる）" },
+                  "createEpic": { "type": "boolean", "default": false, "description": "既存に無い名前のとき、新しく作るなら true" }
+                },
+                "additionalProperties": false
+              }
+            ]
+          },
+          "title": { "type": "string", "maxLength": 200, "description": "節の見出し（1 行）。例: 背景・調査結果" },
+          "body": { "type": "string", "description": "節の本文（Markdown）。前後の改行は除く。見出し（##）は含めない。中の改行コードはそのまま使うので、同じ内容でも LF と CRLF では marker が変わる（LF で送る）" },
+          "date": { "type": "string", "format": "date", "description": "見出しと作業ログの日付" },
+          "source": { "type": ["string", "null"], "maxLength": 2000, "description": "出典（URL など 1 行）。あれば節の末尾に『- 出典: 』で足す" },
+          "log": { "type": ["string", "null"], "maxLength": 500, "description": "作業ログの文（1 行）。省略で『<title>を登録』、null で残さない" }
+        }
+      },
+      "AppendResult": {
+        "type": "object",
+        "required": ["kind", "contextId", "appended", "logAdded", "marker"],
+        "properties": {
+          "kind": { "enum": ["task", "epic"] },
+          "contextId": { "type": "string" },
+          "taskId": { "type": "string", "description": "タスクの行の ID（付けたものを含む）" },
+          "appended": { "type": "boolean", "description": "本文に節を足したか。同じ marker が既にあれば false" },
+          "logAdded": { "type": "boolean" },
+          "marker": { "type": "string" }
+        }
+      },
+      "Task": {
+        "type": "object",
+        "description": "表示中のノートのトップレベルのタスク 1 行",
+        "properties": {
+          "id": { "type": "string", "description": "一覧の中での識別子（照合キー + 出現順）。行の ID ではない" },
+          "line": { "type": "integer", "description": "ファイルの行番号（0 始まり）" },
+          "raw": { "type": "string", "description": "行の全文" },
+          "status": { "type": "string", "description": "チェックボックスの中身（' ' 未完了 / 'x' 完了 / '/' 途中 / '-' 取り消しなど）" },
+          "checked": { "type": "boolean" },
+          "body": { "type": "string", "description": "表示用の本文（期限・ID・エピックを除く）" },
+          "key": { "type": "string", "description": "照合キー" },
+          "due": { "type": ["string", "null"] },
+          "taskId": { "type": ["string", "null"], "description": "行の [id:: ]" },
+          "epic": { "type": ["string", "null"] },
+          "duplicateId": { "type": "boolean", "description": "同じ ID が複数の行にある" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "children": { "type": "array", "items": { "type": "string" } },
+          "contextId": { "type": ["string", "null"], "description": "紐付いたコンテキストの ID" }
+        }
+      },
+      "WorkLogEntry": {
+        "type": "object",
+        "properties": { "id": { "type": "string" }, "date": { "type": "string" }, "text": { "type": "string" }, "created": { "type": "string" } }
+      },
+      "BoardState": {
+        "type": "object",
+        "description": "画面の状態（主なフィールドだけ）",
+        "properties": {
+          "version": { "type": "integer" },
+          "unchanged": { "type": "boolean", "description": "v を渡して変化が無いときだけ true（ほかのフィールドは無い）" },
+          "today": { "type": "string" },
+          "vaultName": { "type": "string" },
+          "note": {
+            "type": ["object", "null"],
+            "description": "表示中のノート。タスクの追加・行の指定はこの date に対して行う",
+            "properties": { "date": { "type": "string" }, "obsidianUrl": { "type": "string" } }
+          },
+          "tasks": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } },
+          "contexts": {
+            "type": "object",
+            "description": "コンテキストの ID → コンテキスト（未紐付け・完了・削除済みも含む）",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "task": { "type": "string", "description": "紐付け先の照合キー" },
+                "taskId": { "type": "string" },
+                "status": { "enum": ["active", "done", "orphan", "deleted"] },
+                "updated": { "type": "string" },
+                "body": { "type": "string" },
+                "log": { "type": "array", "items": { "$ref": "#/components/schemas/WorkLogEntry" } }
+              }
+            }
+          },
+          "epicContexts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "aliases": { "type": "array", "items": { "type": "string" }, "description": "以前の名前" },
+                "updated": { "type": "string" },
+                "body": { "type": "string" },
+                "log": { "type": "array", "items": { "$ref": "#/components/schemas/WorkLogEntry" } }
+              }
+            }
+          },
+          "orphans": { "type": "array", "description": "未紐付けのコンテキスト" }
+        }
+      }
+    }
+  }
+}
