@@ -1347,7 +1347,9 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
       <div class="tag-row" data-tag-row>
         <span class="meta">タグ</span>
         <${TagInput} task=${task} actions=${actions} />
-        <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
+        ${task.tags.length
+          ? html`<${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />`
+          : html`<span class="meta tag-none" data-tag-none>なし</span>`}
       </div>
       <h2>期限</h2>
       <div class="due-row">

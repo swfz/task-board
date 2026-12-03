@@ -1550,23 +1550,55 @@ body.row-dragging * {
 .tag-suggest li.active {
   background: var(--accent-weak);
 }
-/* 詳細ペインのタグの行。高さ固定で、候補は入力欄の下に重ねる。入力欄はチップ列の前に置き、タグを足し外ししても動かさない */
+/* 詳細ペインのタグの行。最低 30px で、チップが入りきらなければ折り返して全部出す（高さが変わるのは利用者自身の足し外しのときだけ）。
+   候補は入力欄の下に重ねる。入力欄はチップ列の前に置き、上端に揃えるので、タグを足し外ししても動かさない */
 .tag-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  height: 30px;
+  min-height: 30px;
   margin-top: 4px;
   min-width: 0;
 }
-.tag-row .tags {
-  max-width: none;
-  flex: 0 1 auto;
-  min-width: 0;
+.tag-row > .meta {
+  flex: 0 0 auto;
+  line-height: 30px;
+  white-space: nowrap;
 }
 .tag-row .tag-input {
   flex: 0 0 180px;
   width: 180px;
+  margin-top: 2px;
+}
+.tag-row .tags {
+  max-width: none;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding: 5px 0;
+  overflow: visible;
+}
+/* 詳細ペインでは × を常に出す（ホバーしなくても外せると分かるように）。× の分だけ右に余白を取り、文字に重ねない。
+   長いタグは行の幅で省略する（全文は一覧の行やタイトルのツールチップで見られる） */
+.tag-row .tag-chip {
+  max-width: 100%;
+  /* 右の 20px は常に出す × の分。全角 1 文字（11px）でも切れないよう最小幅を広げる */
+  min-width: 48px;
+  padding-right: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag-row .tag-x {
+  visibility: visible;
+}
+/* チップの overflow: hidden でフォーカスの枠が切れないよう内側に描く */
+.tag-row .tag-x:focus-visible {
+  outline-offset: -2px;
+}
+/* タグが無いときは入力欄の右に「なし」を出す（最初のタグを足すとチップに置き換わる。入力欄の位置は変わらない） */
+.tag-row .tag-none {
+  line-height: 30px;
 }
 
 /* 行の期限の欄（その場で編集）。入力欄は欄の右端に absolute で重ね、行の高さ・列の幅を変えない。
@@ -1633,8 +1665,8 @@ body.row-dragging * {
 
 /* 縦長の画面の詳細ペイン。下側で高さが限られるので、スクロールせずに見える情報を増やす。横長の見た目は変えない。
    - 見出しの上下の余白を詰める
-   - 「タグ」と「期限」を 1 つのまとまりにし、期限の見出しは「タグ」と同じ小さなラベルにする。幅 700px 以上では 1 行に並べ、
-     それより狭いと 2 行（タグ / 期限）。何行になるかは幅だけで決め、タグの数では変えない
+   - 「タグ」「期限」「エピック」を 1 つのまとまりにし、見出しは「タグ」と同じ小さなラベルにする。幅によらず 1 行ずつ縦に並べる。
+     タグは入りきらなければタグの行の中で折り返す（高さが変わるのは利用者自身の足し外しのときだけ）
    - 幅 700px 以上では、行の位置・ID のメタ情報を追加日の行の右に寄せる（追加日の読み込みで右の位置は動かない）
    - 「サブ項目」「リンク先ノート」が無いときは、見出しの横に「なし」を出す
    - 時系列・リンク先ノート・コンテキストの枠は、高さを固定したまま低くする（後から届くデータで周りを動かさない） */
@@ -1653,11 +1685,6 @@ body.row-dragging * {
   .tag-due .tag-row {
     grid-column: 1 / -1;
     margin-top: 0;
-  }
-  /* 狭い幅でタグのチップに押されて「タグ」のラベルが縦に折れないようにする */
-  .tag-due .tag-row > .meta {
-    flex: 0 0 auto;
-    white-space: nowrap;
   }
   .detail .tag-due > h2 {
     margin: 0;
@@ -1689,9 +1716,11 @@ body.row-dragging * {
 }
 /* 縦長で幅 700px 未満（390px 幅など）は、期限の行に入力欄・残り日数・ボタン 2 つが 1 行に収まらない。
    そこで残り日数は「期限」のラベルの下に絶対配置で重ね、ラベルの列を残り日数の枠の幅（56px。11px の太字で「337日超過」が収まる）に固定する。
-   ラベルは行の上半分、残り日数は下半分に置くので、行の高さ（30px）も、出ている・いないでほかの要素の位置も変わらない */
+   ラベルは行の上半分、残り日数は下半分に置くので、行の高さ（30px）も、出ている・いないでほかの要素の位置も変わらない。
+   重ねる基準は期限の行（.due-row）にし、ラベルの列（56px + 列の間 8px）だけ左へずらす。まとまりの下端を基準にすると、
+   下に続くエピックの行や、タグの折り返しで位置がずれる */
 @media (orientation: portrait) and (max-width: 699px) {
-  .tag-due {
+  .tag-due .due-row {
     position: relative;
   }
   .detail .tag-due > h2 {
@@ -1701,7 +1730,7 @@ body.row-dragging * {
   }
   .tag-due .due-rel-detail {
     position: absolute;
-    left: 0;
+    left: -64px;
     bottom: 0;
     width: 56px;
     height: 15px;
@@ -1728,13 +1757,7 @@ body.row-dragging * {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .tag-due {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    column-gap: 12px;
-  }
-  .tag-due .tag-row {
-    grid-column: auto;
-  }
+  /* タグ・期限・エピックは幅 700px 未満と同じく 1 行ずつ縦に並べる（エピックの行まで横に並べると、タグの列が 0px に潰れる） */
 }
 /* 一覧が狭いときの行の期限の入力欄（列が入力欄より細いので左へ広げる）。.row .due-input より後ろに置いて上書きする */
 @container task-list (max-width: 479px) {
