@@ -107,6 +107,7 @@ export const linkKind = (url) => {
   if (host === 'docs.google.com' && path.startsWith('/spreadsheets')) return { kind: 'sheets', label: 'スプレッドシート' };
   if (host === 'docs.google.com' && path.startsWith('/document')) return { kind: 'gdocs', label: 'ドキュメント' };
   if (host === 'docs.google.com' && path.startsWith('/presentation')) return { kind: 'slides', label: 'スライド' };
+  if (under('kickflow.com')) return { kind: 'kickflow', label: 'kickflow' };
   if (under('claude.ai') && /\/artifacts?\//.test(path)) return { kind: 'artifact', label: 'Claude Artifact' };
   return { kind: 'web', label: 'Web' };
 };
