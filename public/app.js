@@ -549,9 +549,7 @@ const AgeCell = ({ added, truncated, today }) => {
 const AGE_OLD_DAYS = 14;
 
 class TaskRow extends Pure {
-  render({ task, today, selected, hasContext, actions, movable = false, dragging = false, tagOpen = false, added = null, addedTruncated = false }) {
-    const unresolved = task.links.some((l) => !l.path);
-    const linkClass = task.links.length === 0 ? 'off' : unresolved ? 'unresolved' : 'link';
+  render({ task, today, selected, actions, movable = false, dragging = false, tagOpen = false, added = null, addedTruncated = false }) {
     return html`<div
       class=${`row${selected ? ' selected' : ''}${task.checked ? ' done' : ''}${dragging ? ' dragging' : ''}`}
       data-task-id=${task.id}
@@ -589,8 +587,6 @@ class TaskRow extends Pure {
       <span class="body" title=${task.body}>${wikiText(stripTags(task.body))}</span>
       <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
       <${EpicChip} epic=${task.epic} onPick=${actions.filterEpic} />
-      <span class=${`badge ${hasContext ? 'ctx' : 'off'}`} data-badge="ctx">文脈</span>
-      <span class=${`badge ${linkClass}`} data-badge="link">${unresolved ? '未解決' : 'リンク'}</span>
       <span class=${`tag-add-wrap${tagOpen ? ' open' : ''}`}>
         <button
           type="button"
@@ -668,7 +664,6 @@ const EpicGroup = ({ name, summary, tasks, state, pickedSet, tagLine, actions, a
         task=${t}
         today=${state.today}
         selected=${pickedSet.has(t.id)}
-        hasContext=${!!(t.contextId && state.contexts[t.contextId])}
         actions=${actions}
         tagOpen=${tagOpenFor(t, tagLine)}
         added=${added?.[t.id]?.addedDate ?? null}
@@ -689,7 +684,6 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions, added })
           task=${t}
           today=${state.today}
           selected=${pickedSet.has(t.id)}
-          hasContext=${!!(t.contextId && state.contexts[t.contextId])}
           actions=${actions}
           tagOpen=${tagOpenFor(t, tagLine)}
           added=${added?.[t.id]?.addedDate ?? null}
@@ -3051,7 +3045,6 @@ const App = () => {
                     task=${t}
                     today=${state.today}
                     selected=${pickedSet.has(t.id)}
-                    hasContext=${!!(t.contextId && state.contexts[t.contextId])}
                     actions=${actions}
                     movable=${movable}
                     dragging=${draggingSet.has(t.id)}
@@ -3100,7 +3093,6 @@ const App = () => {
               task=${t}
               today=${state.today}
               selected=${pickedSet.has(t.id)}
-              hasContext=${!!(t.contextId && state.contexts[t.contextId])}
               actions=${actions}
               tagOpen=${tagOpenFor(t, tagLine)}
               added=${added?.[t.id]?.addedDate ?? null}

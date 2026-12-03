@@ -611,7 +611,7 @@ details.group[open] > summary .group-title > span:first-child::before {
   line-height: 28px;
 }
 
-/* 行: 高さ固定の 1 行表示。バッジは常に同じ幅の枠を取る */
+/* 行: 高さ固定の 1 行表示 */
 .row {
   display: flex;
   align-items: center;
@@ -730,19 +730,6 @@ details.group[open] > summary .group-title > span:first-child::before {
   border-radius: 10px;
   border: 1px solid var(--border);
   color: var(--muted);
-}
-.badge.off {
-  visibility: hidden;
-}
-.badge.ctx {
-  background: var(--ok-weak);
-  color: var(--ok);
-  border-color: transparent;
-}
-.badge.link {
-  background: var(--info-weak);
-  color: var(--link);
-  border-color: transparent;
 }
 .badge.unresolved {
   background: var(--danger-weak);
