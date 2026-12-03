@@ -1,5 +1,6 @@
 // 期限の表示（「2026-12-05」「あと3日」など）を作る純関数。
 // 画面（app.js）と単体テスト（src/due.test.ts）の両方から読む。ビルドなしでブラウザから読むので素の JS にし、型は隣の due.d.ts に書く
+import { isJapaneseHoliday } from './holiday.js';
 
 // 形式はサーバーの DATE_RE（src/todo.ts）と同じ。形式が合っていても実在しない日付（2026-02-31 など）は日付として扱わない
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -41,11 +42,32 @@ export const dueLabel = (due, today, checked) => {
   return { date, rel, text: rel ? `${date}・${rel}` : date, title: rel ? `${due}（${rel}）` : due };
 };
 
-/** 期限が今日か明日か（行・詳細・件数をオレンジにする区切り） */
-export const isNearDue = (due, today) => {
-  const n = daysBetween(today, due);
-  return n === 0 || n === 1;
+/**
+ * 「明日」の区分が今日から何日後までか。次の営業日（土日でも日本の祝日・振替休日・国民の休日でもない日。翌営業日）までにする。
+ * 金曜は 3（土・日・月）、土曜は 2（日・月）、それ以外は 1 が基本で、間に祝日があればその分のびる
+ * （連休前の金曜 2026-05-01 は 5/7 まで 6、海の日の前の金曜 2026-07-17 は 7/21 まで 4）。年末年始は祝日でないので見ない。
+ * today が日付として読めなければ 1
+ */
+export const tomorrowSpan = (today) => {
+  const t = toUtc(today);
+  if (t === null) return 1;
+  // 祝日の並びは長くても 1 週間に収まる（ゴールデンウィークで土日を合わせて 5〜6 日）ので、2 週間先までで打ち切る
+  for (let n = 1; n <= 14; n++) {
+    const d = new Date(t + n * 86400000);
+    const w = d.getUTCDay();
+    if (w !== 0 && w !== 6 && !isJapaneseHoliday(d.toISOString().slice(0, 10))) return n;
+  }
+  return 1;
 };
+
+/** 期限が「明日」の区分（翌営業日まで）に入るか */
+const isTomorrow = (due, today) => {
+  const n = daysBetween(today, due);
+  return n >= 1 && n <= tomorrowSpan(today);
+};
+
+/** 期限が今日か「明日」（翌営業日まで）か（行・詳細・件数をオレンジにする区切り） */
+export const isNearDue = (due, today) => daysBetween(today, due) === 0 || isTomorrow(due, today);
 
 export const DUE_FILTERS = ['overdue', 'today', 'tomorrow', 'week', 'none'];
 
@@ -60,7 +82,8 @@ export const matchesDueFilter = (t, filter, today) => {
     case 'today':
       return t.group === 'week' && daysBetween(today, t.due) === 0;
     case 'tomorrow':
-      return t.group === 'week' && daysBetween(today, t.due) === 1;
+      // 翌営業日まで（金曜なら土・日・月。祝日もとばす）。週末や祝日をはさむと次の営業日の期限が「明日」に入らないため
+      return t.group === 'week' && isTomorrow(t.due, today);
     case 'none':
       // 期限が無い（YYYY-MM-DD の形でない期限も含む。期限別の「期限なし」と同じ区分）
       return t.group === 'none';
@@ -79,7 +102,7 @@ export const toggleDueFilter = (filters, f) => DUE_FILTERS.filter((x) => (x === 
  * 一覧の上に出す件数。まだやっていないタスク（完了 x / X と取り消し - を除く）のうち、
  * - overdue: 期限を過ぎたもの
  * - today: 期限が今日のもの
- * - tomorrow: 期限が明日のもの
+ * - tomorrow: 期限が明日のもの（翌営業日まで。金曜なら土・日・月、祝日もとばす。tomorrowSpan）
  * - week: 期限が今日〜7 日後のもの（今日を含む）
  * - none: 期限が無いもの（期限別の「期限なし」と同じ）
  * 超過と 7 日以内は、サーバーが付けた group（dueGroup。期限別の「期限切れ」「今週」・行の色と同じ）で数え、区切りを二重に持たない
