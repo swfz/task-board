@@ -105,6 +105,68 @@ test('HistoryService: フィクスチャで追加日とイベントを出す（�
   }
 });
 
+test('HistoryService.addedDates: 一覧の行ごとに追加日を返す（同じキーの行は同じ日。見つからなければ null）', async () => {
+  const f = await makeFixture();
+  try {
+    const h = new HistoryService(new Vault(f.vault, f.backup));
+    const r = await h.addedDates(
+      [
+        { id: 'a', key: TASK, taskId: null },
+        { id: 'b', key: '植物に水をやる', taskId: null },
+        { id: 'c', key: '存在しないタスク', taskId: null },
+      ],
+      '2026-11-28',
+    );
+    assert.deepEqual(r, {
+      a: { addedDate: '2026-11-21', truncated: false },
+      b: { addedDate: '2026-11-20', truncated: false },
+      c: { addedDate: null, truncated: false },
+    });
+  } finally {
+    await removeDir(f.dir);
+  }
+});
+
+test('HistoryService.addedDates: 行ごとに遡る get と同じ追加日・打ち切りになる（ID・本文の切り替え、上限）', async () => {
+  const f = await makeIdFixture();
+  try {
+    const h = new HistoryService(new Vault(f.vault, f.backup));
+    const tasks = [
+      { id: 'a', key: '請求書の内容を確認する', taskId: 'k7m2qx' },
+      { id: 'b', key: '請求書の内容を確認する', taskId: null },
+    ];
+    const r = await h.addedDates(tasks, '2026-11-29');
+    for (const t of tasks) {
+      const g = await h.get(t.key, '2026-11-29', t.taskId);
+      assert.deepEqual(r[t.id], { addedDate: g.addedDate, truncated: g.truncated });
+    }
+    assert.equal(r.a.addedDate, '2026-11-24');
+  } finally {
+    await removeDir(f.dir);
+  }
+  const dir = await tempDir();
+  try {
+    const notes = `${dir}/vault/daily_note`;
+    await mkdir(notes, { recursive: true });
+    const day = (i: number) => new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10);
+    for (let i = 0; i < 20; i++) await writeText(`${notes}/${day(i)}.md`, `## Todo\n- [ ] 毎日のタスク\n${i >= 15 ? '- [ ] 最近のタスク\n' : ''}`);
+    // 上限 12 件: 毎日のタスクは 12 件読んで打ち切り、最近のタスクは 5 件見つかった後 7 件続けて見つからず止まる
+    const h = new HistoryService(new Vault(`${dir}/vault`, `${dir}/backup`), 7, 12);
+    const tasks = [
+      { id: 'a', key: '毎日のタスク', taskId: null },
+      { id: 'b', key: '最近のタスク', taskId: null },
+    ];
+    const r = await h.addedDates(tasks, day(19));
+    for (const t of tasks) {
+      const g = await h.get(t.key, day(19));
+      assert.deepEqual(r[t.id], { addedDate: g.addedDate, truncated: g.truncated });
+    }
+    assert.deepEqual(r, { a: { addedDate: day(8), truncated: true }, b: { addedDate: day(15), truncated: false } });
+  } finally {
+    await removeDir(dir);
+  }
+});
+
 test('HistoryService: 関係するノートが変わるまで同じ参照を返し、変われば計算し直す', async () => {
   const f = await makeFixture();
   try {

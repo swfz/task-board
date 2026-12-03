@@ -63,6 +63,8 @@ const vault = new Vault(CONFIG.vault, CONFIG.backupDir);
 const store = new ContextStore(CONFIG.contextDir);
 const board = new Board(vault, store, basename(vault.root));
 const history = new HistoryService(vault);
+/** 一覧の追加日（`/api/task/added`）の、状態の version ごとの計算 */
+let addedCache: { version: number; p: Promise<{ noteDate: string; added: Record<string, unknown> }> } | null = null;
 
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${CONFIG.port}`, `localhost:${CONFIG.port}`]);
 const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((h) => `http://${h}`));
@@ -248,6 +250,18 @@ const handleGet = async (url: URL): Promise<Reply> => {
     if (!s.note) throw new NotFoundError('表示できるデイリーノートがありません');
     // 一覧の再構築とは別に、選んだタスクの分だけ計算する（直列キューに入れない）
     return json(await history.get(key, s.note.date, taskId));
+  }
+  if (url.pathname === '/api/task/added') {
+    // 一覧に出す、各行の追加日。画面は状態の version が進んだときだけ取り直す（ポーリングごとには取らない）
+    const s = board.current() ?? (await board.refresh());
+    if (!s.note) return json({ noteDate: null, added: {} });
+    // 同じ version への同時のリクエストは 1 回の計算を共有する
+    if (addedCache?.version !== s.version) {
+      const p = history.addedDates(s.tasks, s.note.date).then((added) => ({ noteDate: s.note!.date, added }));
+      addedCache = { version: s.version, p };
+      p.catch(() => addedCache?.p === p && (addedCache = null));
+    }
+    return json(await addedCache.p);
   }
   if (url.pathname === '/api/done') {
     // 完了の推移。days は 7〜DONE_HISTORY_MAX_DAYS 日（範囲外は丸める）
