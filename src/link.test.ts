@@ -90,6 +90,8 @@ test('linkKind: よく使うサービスを見分ける', () => {
   assert.equal(k('https://claude.ai/artifact/abc'), 'artifact');
   assert.equal(k('https://claude.ai/code/artifact/abc'), 'artifact');
   assert.equal(k('https://claude.ai/public/artifacts/abc'), 'artifact');
+  assert.equal(k('https://app.kickflow.com/tickets/abc'), 'kickflow');
+  assert.equal(k('https://notkickflow.com/x'), 'web');
   assert.equal(k('https://claude.ai/chat/abc'), 'web');
   assert.equal(k('https://notgithub.com/x'), 'web');
 });
