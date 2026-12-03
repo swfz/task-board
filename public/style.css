@@ -523,17 +523,20 @@ button.due-summary-item.active {
   overflow: visible;
   white-space: nowrap;
 }
-/* 一覧が狭いときは、期限の件数を優先して、完了の棒グラフ → 「7日間」の順に省く */
-@container task-list (max-width: 559px) {
-  .done-bars {
-    display: none;
-  }
-}
-@container task-list (max-width: 439px) {
+/* 一覧が狭いときは、期限の件数を優先して、「7日間」→ 完了の棒グラフ →「今日完了」の順に省く（期限なしを足して 5 つになった件数が、2 桁でも 1 行に収まる幅で切り替える）。
+   棒グラフは長期の推移を開く入口なので、既定の一覧の幅（640px 前後）では残す */
+@container task-list (max-width: 689px) {
   .done-stats [data-done='week'] {
     display: none;
   }
-  /* 最小幅（360px）でも 1 行に収まるよう、件数どうしの間を詰める */
+  .due-summary {
+    gap: 8px;
+  }
+}
+@container task-list (max-width: 589px) {
+  .done-bars {
+    display: none;
+  }
   .due-summary {
     gap: 6px;
   }
@@ -541,8 +544,24 @@ button.due-summary-item.active {
     padding: 0 4px;
   }
 }
+@container task-list (max-width: 449px) {
+  .done-stats {
+    display: none;
+  }
+  /* 件数が 2 桁でも最小幅（360px）で 1 行に収まるよう、数と間を詰める */
+  .due-summary {
+    gap: 2px;
+  }
+  .due-summary-count {
+    font-size: 14px;
+  }
+}
 .due-summary-item.soon {
   color: var(--warn);
+}
+/* 期限なしは期限の色を持たないので、1 件以上なら数だけ文字色にする */
+.due-summary-item.plain .due-summary-count {
+  color: var(--text);
 }
 .due-summary-item.near {
   color: var(--near);
