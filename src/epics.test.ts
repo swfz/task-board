@@ -69,3 +69,29 @@ test('epicStats: 完了の一覧は完了日の新しい順。完了日は完了
   );
   assert.deepEqual(counts(r), [{ name: 'E', total: 4, done: 3, nextDue: null }]);
 });
+
+test('epicStats: 以前の名前（aliases）の行は今の名前のエピックとして数える', () => {
+  const r = epicStats(
+    [
+      { date: '2026-12-03', tasks: [t('a', ' ', '新', null, '2026-12-09'), t('b', ' ', '別')] },
+      { date: '2026-12-02', tasks: [t('c', 'x', '旧'), t('d', 'x', '新')] },
+    ],
+    new Map([['旧', '新']]),
+  );
+  assert.deepEqual(counts(r), [
+    { name: '新', total: 3, done: 2, nextDue: '2026-12-09' },
+    { name: '別', total: 1, done: 0, nextDue: null },
+  ]);
+  assert.deepEqual(r[0].completed.map((c) => c.body).sort(), ['c', 'd']);
+});
+
+test('epicStats: 表示中のノートで使われている名前は、以前の名前でも付け替えない（名前を変えた後に同じ名前を使い始めた）', () => {
+  const r = epicStats(
+    [
+      { date: '2026-12-03', tasks: [t('a', ' ', 'DB移行'), t('n', ' ', 'DB')] },
+      { date: '2026-12-02', tasks: [t('c', 'x', 'DB')] },
+    ],
+    new Map([['DB', 'DB移行']]),
+  );
+  assert.deepEqual(counts(r).map((e) => [e.name, e.total, e.done]).sort(), [['DB', 2, 1], ['DB移行', 1, 0]]);
+});

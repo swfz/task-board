@@ -2,6 +2,7 @@
 // 書き込みと状態の再構築は同じ直列キューで実行し、途中の状態で照合しないようにする。
 
 import type { ContextStore, TaskContext } from './context.ts';
+import type { EpicContext, EpicContextStore } from './epic-context.ts';
 import type { DueGroup } from './todo.ts';
 import type { PastDone } from './match.ts';
 import { reconcile, topCandidates } from './match.ts';
@@ -74,6 +75,8 @@ export interface BoardState {
   duplicateIds: string[];
   /** 日ごとの完了の件数（一覧の上の件数の行に出す） */
   done: DoneStats;
+  /** エピックのコンテキスト（背景・目的、作業ログ、以前の名前）。エピック名の順 */
+  epicContexts: Pick<EpicContext, 'id' | 'name' | 'aliases' | 'updated' | 'body' | 'log'>[];
 }
 
 /** 照合でコンテキストが付きうる行か（同じキーの先頭の行、または行の ID の先頭の行） */
@@ -91,12 +94,21 @@ export class Board {
   readonly store: ContextStore;
   readonly vaultName: string;
   readonly today: () => string;
+  /** エピックのコンテキスト。無ければ（テストなど）エピックのコンテキストは空として扱う */
+  readonly epicStore: EpicContextStore | null;
 
-  constructor(vault: Vault, store: ContextStore, vaultName: string, today: () => string = () => localDate()) {
+  constructor(
+    vault: Vault,
+    store: ContextStore,
+    vaultName: string,
+    today: () => string = () => localDate(),
+    epicStore: EpicContextStore | null = null,
+  ) {
     this.vault = vault;
     this.store = store;
     this.vaultName = vaultName;
     this.today = today;
+    this.epicStore = epicStore;
   }
 
   /** 書き込みや再構築を直列に実行する */
@@ -188,7 +200,8 @@ export class Board {
         }),
       };
     });
-    return epicStats(notes);
+    // 名前を変えたエピックは、過去のノートに残る前の名前の行も今の名前として数える
+    return epicStats(notes, (await this.epicStore?.aliasMap()) ?? new Map());
   }
 
   /** 直列キューの中から呼ぶこと */
@@ -292,6 +305,9 @@ export class Board {
       missingIds: tasks.filter((t) => !t.taskId).length,
       duplicateIds: result.duplicateIds,
       done: await this.doneStats(today),
+      epicContexts: ((await this.epicStore?.list()) ?? [])
+        .map((c) => ({ id: c.id, name: c.name, aliases: c.aliases, updated: c.updated, body: c.body, log: c.log }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'ja')),
     };
     const json = JSON.stringify(body);
     if (json !== this.lastJson || !this.state) {

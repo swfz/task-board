@@ -1,6 +1,17 @@
 // エピック（Todo の行の `[epic:: 名前]`）ごとの進み具合。一覧の「エピック別」の見出しに出す。
 // 完了したタスクは carry-todos で繰り越されず、完了した日のノートにだけ残るので、過去のノートを遡って数える。
 
+import { parseTask, setEpicLine, todoBlocks } from './todo.ts';
+
+/**
+ * エピックの名前の変更で書き換える行。`## Todo` のトップレベルのタスク行のうち、エピックが from のものを to にする
+ * （vault.rewriteTaskLines にそのまま渡す形）
+ */
+export const renameEpicEdits = (lines: string[], from: string, to: string): { line: number; original: string; next: string }[] =>
+  todoBlocks(lines)
+    .filter((b) => parseTask(b.raw).epic === from)
+    .map((b) => ({ line: b.line, original: b.raw, next: setEpicLine(b.raw, to) }));
+
 export interface EpicNoteTask {
   status: string;
   key: string;
@@ -54,16 +65,20 @@ interface DoneTrack {
  * - 一番新しい出現にエピックが無ければ数えない（エピックを外したタスク）
  * - 取り消し（-）は数えない
  * - 完了（x / X）は、どのノートにあっても数える
+ * - aliases（以前の名前 → 今の名前。エピックのコンテキストに残した名前の変更の履歴）で、前の名前の行を今の名前にまとめる
  * - 未完了は、表示中のノート（先頭）にあるものだけ数える。carry-todos は未完了を毎日繰り越すので、
  *   表示中のノートに無い未完了は消したタスクとみなす
  */
-export const epicStats = (notes: EpicNote[]): EpicSummary[] => {
+export const epicStats = (notes: EpicNote[], aliases: ReadonlyMap<string, string> = new Map()): EpicSummary[] => {
   // 見たタスク（ID → 完了の記録、キー → 完了の記録）。完了として数えたタスクだけ記録を持ち、それより古いノートで
   // 完了の行が続く間は完了日を古い方へずらす（未完了の行が出たらそこで止める）
   const seenIds = new Map<string, DoneTrack | null>();
   const seenKeys = new Map<string, DoneTrack | null>();
   const byName = new Map<string, EpicSummary>();
   const isDone = (s: string) => s === 'x' || s === 'X';
+  // 表示中のノートで使われている名前は、以前の名前と同じでも今のエピックとして扱い、付け替えない
+  // （名前を変えた後に同じ名前を新しく使い始めた場合。付け替えると一覧・絞り込み・名前の変更とずれる）
+  const live = new Set((notes[0]?.tasks ?? []).map((t) => t.epic).filter((e): e is string => !!e));
   notes.forEach((note, i) => {
     for (const t of note.tasks) {
       const seen = t.taskId ? seenIds : seenKeys;
@@ -78,11 +93,12 @@ export const epicStats = (notes: EpicNote[]): EpicSummary[] => {
       }
       let track: DoneTrack | null = null;
       const done = isDone(t.status);
-      if (t.epic && t.status !== '-' && (done || i === 0)) {
-        let s = byName.get(t.epic);
+      const epic = t.epic ? (live.has(t.epic) ? t.epic : (aliases.get(t.epic) ?? t.epic)) : null;
+      if (epic && t.status !== '-' && (done || i === 0)) {
+        let s = byName.get(epic);
         if (!s) {
-          s = { name: t.epic, total: 0, done: 0, nextDue: null, completed: [] };
-          byName.set(t.epic, s);
+          s = { name: epic, total: 0, done: 0, nextDue: null, completed: [] };
+          byName.set(epic, s);
         }
         s.total++;
         if (done) {
