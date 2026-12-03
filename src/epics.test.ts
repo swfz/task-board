@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { EpicNoteTask, EpicSummary } from './epics.ts';
+import { epicStats } from './epics.ts';
+
+const t = (key: string, status: string, epic: string | null, taskId: string | null = null, due: string | null = null): EpicNoteTask => ({
+  key,
+  status,
+  epic,
+  taskId,
+  due,
+});
+/** 件数だけを比べる（完了の一覧は別のテストで見る） */
+const counts = (r: EpicSummary[]) => r.map(({ completed: _, ...s }) => s);
+
+test('epicStats: 完了は過去のノートからも数え、未完了は表示中のノートにあるものだけ。一番近い期限を出す', () => {
+  const r = epicStats([
+    { date: '2026-12-03', tasks: [t('a', ' ', 'DB', 'ia', '2026-12-10'), t('b', '/', 'DB', null, '2026-12-05'), t('c', ' ', null)] },
+    { date: '2026-12-02', tasks: [t('a', ' ', 'DB', 'ia'), t('d', 'x', 'DB'), t('e', 'x', '採用')] },
+    { date: '2026-12-01', tasks: [t('f', ' ', 'DB'), t('g', '-', 'DB'), t('h', 'X', 'DB', 'ih')] },
+  ]);
+  assert.deepEqual(counts(r), [
+    { name: 'DB', total: 4, done: 2, nextDue: '2026-12-05' },
+    { name: '採用', total: 1, done: 1, nextDue: null },
+  ]);
+});
+
+test('epicStats: 一番新しい出現で決める（エピックを外した・変えた・完了にした）。ID を後から付けた古い行は別に数えない', () => {
+  const r = epicStats([
+    { date: '2026-12-03', tasks: [t('a', ' ', null, 'ia'), t('b', ' ', 'B', 'ib'), t('k', ' ', 'A', 'ik')] },
+    { date: '2026-12-02', tasks: [t('a', ' ', 'A', 'ia'), t('b', ' ', 'A', 'ib'), t('c', 'x', 'A')] },
+    { date: '2026-12-01', tasks: [t('c', ' ', 'A'), t('k', 'x', 'A')] },
+  ]);
+  // a はエピックを外した、b は A から B に変えた、c は完了、k は ID の無い完了の行が古いノートにあるが、ID 付きの行が新しいので未完了 1 件
+  assert.deepEqual(counts(r), [
+    { name: 'A', total: 2, done: 1, nextDue: null },
+    { name: 'B', total: 1, done: 0, nextDue: null },
+  ]);
+});
+
+test('epicStats: 同じ本文でも ID が違えば別のタスクとして数える', () => {
+  const r = epicStats([
+    { date: '2026-12-03', tasks: [t('日報', ' ', 'R', 'i3')] },
+    { date: '2026-12-02', tasks: [t('日報', 'x', 'R', 'i2')] },
+    { date: '2026-12-01', tasks: [t('日報', 'x', 'R', 'i1')] },
+  ]);
+  assert.deepEqual(counts(r), [{ name: 'R', total: 3, done: 2, nextDue: null }]);
+});
+
+test('epicStats: 完了の一覧は完了日の新しい順。完了日は完了の行として続けて現れた一番古いノートの日付', () => {
+  const tb = (key: string, status: string, epic: string | null, taskId: string | null = null): EpicNoteTask => ({
+    ...t(key, status, epic, taskId),
+    body: `本文 ${key}`,
+  });
+  const r = epicStats([
+    { date: '2026-12-03', tasks: [tb('a', 'x', 'E', 'ia'), tb('n', ' ', 'E')] },
+    { date: '2026-12-02', tasks: [tb('a', 'x', 'E', 'ia'), tb('b', 'x', 'E')] },
+    { date: '2026-12-01', tasks: [tb('a', ' ', 'E', 'ia'), tb('b', 'x', 'E'), tb('c', 'x', 'E')] },
+    { date: '2026-11-30', tasks: [tb('b', ' ', 'E'), tb('c', ' ', 'E')] },
+  ]);
+  assert.equal(r.length, 1);
+  assert.deepEqual(
+    r[0].completed.map((c) => [c.body, c.doneDate]),
+    [
+      ['本文 a', '2026-12-02'],
+      ['本文 b', '2026-12-01'],
+      ['本文 c', '2026-12-01'],
+    ],
+  );
+  assert.deepEqual(counts(r), [{ name: 'E', total: 4, done: 3, nextDue: null }]);
+});

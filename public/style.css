@@ -1755,3 +1755,423 @@ body.row-dragging * {
     width: 140px;
   }
 }
+
+/* エピック（Todo の行の [epic:: 名前]）。タグの丸いチップと見分けるため、角の小さい四角いチップに ◆ を付ける */
+.epic-chip,
+.epic-filter {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.epic-chip:hover,
+.epic-filter:hover {
+  border-color: var(--accent);
+}
+.epic-mark {
+  flex: none;
+  color: var(--accent-text);
+  font-size: 9px;
+}
+.epic-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 絞り込み中のエピック。表示の切り替えボタンの行の右端に、その行の高さの中で出す（出し入れで周りを動かさない） */
+.epic-filter-slot {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 30px;
+}
+.epic-filter {
+  max-width: 200px;
+  height: 24px;
+  background: var(--accent-weak);
+  border-color: var(--accent);
+}
+.epic-x {
+  flex: none;
+  margin-left: 2px;
+  color: var(--muted);
+}
+/* エピック別の表示の見出し: 名前・進み具合（細い棒と 完了/全体）・未完了の一番近い期限・表示中の件数 */
+.group-title.epic-title {
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.epic-title-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.epic-title-name .epic-mark {
+  margin-right: 4px;
+}
+.epic-progress {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.epic-bar {
+  width: 60px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  overflow: hidden;
+}
+.epic-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.epic-count {
+  min-width: 40px;
+  text-align: right;
+}
+/* 期限が無い・届く前も同じ幅を取る */
+.epic-next {
+  width: 56px;
+}
+.epic-row input[type='text'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 280px;
+}
+/* 一覧が狭いときは、行のエピックのチップを省く（本文の幅を優先。エピック別の表示と詳細ペインで見られる） */
+@container task-list (max-width: 519px) {
+  .row .epic-chip {
+    display: none;
+  }
+  .epic-bar {
+    display: none;
+  }
+}
+
+/* ---- エピック一覧（タスク一覧の左）とエピックの詳細 ----
+   一覧の列（.list-col）は、左のエピック一覧と一覧を横に並べる。列の幅は今までどおり仕切りで決め、エピック一覧を開くとその分だけ一覧が狭まる
+   （詳細ペインは動かない）。普段は幅 28px の帯に畳む。列が狭いとき（@container epic-col）は帯を出さず、
+   表示の切り替えの行の ◆ から開き、一覧の上に重ねる（一覧の幅を削らない） */
+.list-col {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  position: relative;
+  container: epic-col / inline-size;
+}
+.list-col > .list-panel {
+  flex: 1 1 auto;
+}
+.epic-side {
+  flex: none;
+  display: flex;
+  position: sticky;
+  top: calc(var(--header-h) + 16px);
+  z-index: 2;
+}
+.epic-rail {
+  width: 28px;
+  height: auto;
+  min-height: 120px;
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border-color: var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.epic-rail:hover {
+  color: var(--text);
+}
+.epic-rail-count {
+  color: var(--text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.epic-rail-label {
+  writing-mode: vertical-rl;
+  letter-spacing: 2px;
+}
+/* 開いている間は帯の代わりに一覧を出す（閉じるボタンは一覧の見出しにある） */
+.epic-side.open .epic-rail {
+  display: none;
+}
+.epic-side-panel {
+  width: 220px;
+  max-height: calc(100vh - var(--header-h) - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 0;
+}
+.epic-side-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.epic-side-close {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+.epic-side-empty {
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.epic-side-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* 1 行は 2 段（名前 / 棒・完了と全体・次の期限）で高さ固定 */
+.epic-side-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  height: 46px;
+  padding: 6px 12px;
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+.epic-side-item:hover {
+  background: var(--hover);
+}
+.epic-side-item.selected {
+  background: var(--accent-weak);
+  border-left-color: var(--accent);
+}
+.epic-side-item.complete {
+  color: var(--muted);
+}
+.epic-side-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.epic-side-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.epic-side-meta .epic-bar {
+  flex: 1 1 auto;
+  width: auto;
+}
+.epic-side-meta .epic-count {
+  min-width: 34px;
+}
+.epic-side-meta .epic-next {
+  width: 48px;
+}
+.epic-side-done summary {
+  height: 30px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+/* 列が狭いときに表示の切り替えの行に出す ◆（帯の代わり）。普段は出さない */
+.epic-toggle-inline {
+  display: none;
+  width: 30px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+}
+.epic-toggle-inline.active {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+}
+@container epic-col (max-width: 599px) {
+  .epic-side {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+  .epic-rail {
+    display: none;
+  }
+  .epic-side-panel {
+    width: min(260px, calc(100cqw - 24px));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  .epic-toggle-inline {
+    display: inline-flex;
+  }
+}
+/* 縦長の画面では列が上のペインの高さいっぱいになり、一覧とエピック一覧がそれぞれの中でスクロールする */
+@media (orientation: portrait) {
+  .list-col {
+    align-items: stretch;
+    min-height: 0;
+  }
+  .epic-side {
+    position: relative;
+    top: auto;
+  }
+  .epic-side-panel {
+    max-height: 100%;
+  }
+}
+@media (orientation: portrait) {
+  @container epic-col (max-width: 599px) {
+    .epic-side {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+    }
+  }
+}
+/* エピックの詳細（右のペイン） */
+.epic-detail-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 18px;
+  font-weight: 600;
+  word-break: break-word;
+}
+.epic-detail-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.epic-bar.epic-bar-wide {
+  width: 160px;
+  height: 6px;
+  border-radius: 3px;
+}
+.epic-detail-progress .epic-count {
+  min-width: 0;
+  font-weight: 700;
+}
+.epic-detail-progress .meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.epic-detail-actions {
+  margin-top: 10px;
+}
+.epic-detail-actions button.active {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+}
+.epic-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.epic-task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+button.epic-task:hover {
+  background: var(--hover);
+}
+.epic-task-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.epic-task-due {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.epic-task-due.overdue {
+  color: var(--accent-text);
+}
+.epic-task-due.soon {
+  color: var(--warn);
+}
+.epic-task-due.near {
+  color: var(--near);
+}
+.epic-task.done {
+  color: var(--muted);
+}
+.epic-task-date {
+  flex: none;
+  width: 80px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* エピック別の表示の見出しの名前は、押すとエピックの詳細を開くボタン（見た目は見出しの文字のまま） */
+button.epic-title-name {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.epic-title-name:hover {
+  text-decoration: underline;
+}

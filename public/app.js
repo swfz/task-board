@@ -9,6 +9,7 @@ import {
   render,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -38,15 +39,17 @@ const GROUPS = [
   { id: 'none', label: '期限なし' },
 ];
 
-// 一覧の表示（ノート順 / 期限別）。localStorage が使えない環境では既定のノート順で動く
+// 一覧の表示（ノート順 / 期限別 / エピック別）。localStorage が使えない環境では既定のノート順で動く
 const VIEW_KEY = 'taskBoard.view';
 const VIEWS = [
   { id: 'note', label: 'ノート順' },
   { id: 'due', label: '期限別' },
+  { id: 'epic', label: 'エピック別' },
 ];
 const loadView = () => {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'due' ? 'due' : 'note';
+    const v = localStorage.getItem(VIEW_KEY);
+    return VIEWS.some((x) => x.id === v) ? v : 'note';
   } catch {
     return 'note';
   }
@@ -56,6 +59,23 @@ const saveView = (v) => {
     localStorage.setItem(VIEW_KEY, v);
   } catch {
     // 覚えられなくても表示は切り替える
+  }
+};
+
+// 左のエピック一覧を開いているか。既定は畳む。localStorage が使えなければ毎回畳んだ状態から
+const EPIC_SIDE_KEY = 'taskBoard.epicSide';
+const loadEpicSide = () => {
+  try {
+    return localStorage.getItem(EPIC_SIDE_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+const saveEpicSide = (open) => {
+  try {
+    localStorage.setItem(EPIC_SIDE_KEY, open ? '1' : '0');
+  } catch {
+    // 覚えられなくても開閉はする
   }
 };
 
@@ -135,6 +155,11 @@ const api = {
     const res = await fetch(`/api/note?path=${encodeURIComponent(path)}`);
     if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
     return (await res.json()).content;
+  },
+  async epics() {
+    const res = await fetch('/api/epics', { cache: 'no-store' });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return res.json();
   },
   async added() {
     const res = await fetch('/api/task/added', { cache: 'no-store' });
@@ -484,6 +509,25 @@ const DueCell = ({ task, today, actions }) => {
 };
 
 /**
+ * 行のエピック。タグのチップと見分けるため、角の四角いチップに ◆ を付ける。押すとそのエピックで絞り込む（もう一度押すと解除）。
+ * エピックの無い行は何も出さない（本文の幅が広がるだけで、期限などの列は動かない）
+ */
+const EpicChip = ({ epic, onPick }) =>
+  epic
+    ? html`<button
+        type="button"
+        class="epic-chip"
+        data-epic=${epic}
+        title=${`エピック: ${epic}\nクリックでこのエピックに絞り込む（もう一度押すと解除）`}
+        onClick=${(e) => {
+          if (withModifier(e)) return;
+          e.stopPropagation();
+          onPick(epic);
+        }}
+      ><span class="epic-mark" aria-hidden="true">◆</span><span class="epic-name">${epic}</span></button>`
+    : null;
+
+/**
  * 追加から何日か（一覧の期限の左の列）。追加日は過去のデイリーノートを遡って最初に現れた日（詳細の「追加日」と同じ）。
  * 届く前・見つからないとき・完了したタスクも同じ幅の枠を取り、空にする
  */
@@ -539,6 +583,7 @@ class TaskRow extends Pure {
       />
       <span class="body" title=${task.body}>${wikiText(stripTags(task.body))}</span>
       <${TagChips} tags=${task.tags} onPick=${actions.filterTag} onRemove=${(t) => actions.editTags(task, [], [t])} />
+      <${EpicChip} epic=${task.epic} onPick=${actions.filterEpic} />
       <span class=${`badge ${hasContext ? 'ctx' : 'off'}`} data-badge="ctx">文脈</span>
       <span class=${`badge ${linkClass}`} data-badge="link">${unresolved ? '未解決' : 'リンク'}</span>
       <span class=${`tag-add-wrap${tagOpen ? ' open' : ''}`}>
@@ -591,6 +636,42 @@ class OrphanRow extends Pure {
     </div>`;
   }
 }
+
+/**
+ * エピック別の表示の 1 グループ。見出しにエピック名・進み具合（完了 / 全体。過去のノートの完了も含む）・一番近い期限を出す。
+ * 進み具合は /api/epics から後で届くので、届く前も同じ幅の枠を取る（「–」）
+ */
+const EpicGroup = ({ name, summary, tasks, state, pickedSet, tagLine, actions, added }) => {
+  const pct = summary && summary.total ? Math.round((summary.done / summary.total) * 100) : 0;
+  return html`<section data-group="epic" data-epic-group=${name ?? ''}>
+    <div class="group-title epic-title">
+      ${name
+        ? html`<button type="button" class="epic-title-name" data-epic-open=${name} title=${`${name}\nクリックでエピックの詳細を開く`} onClick=${() => actions.selectEpic(name)}><span class="epic-mark" aria-hidden="true">◆</span>${name}</button>`
+        : html`<span class="epic-title-name" title="エピックの無いタスク">エピックなし</span>`}
+      ${name
+        ? html`<span class="epic-progress" data-epic-progress title=${summary ? `完了 ${summary.done} 件 / 全体 ${summary.total} 件（過去のノートで完了にしたものを含む。取り消しは除く）` : ''}>
+            <span class="epic-bar" aria-hidden="true"><span class="epic-bar-fill" style=${`width: ${pct}%`}></span></span>
+            <span class="epic-count">${summary ? `${summary.done}/${summary.total}` : '–'}</span>
+            <span class="epic-next" title=${summary?.nextDue ? `未完了の一番近い期限 ${summary.nextDue}` : ''}>${summary?.nextDue ? `次 ${summary.nextDue.slice(5).replace('-', '/')}` : ''}</span>
+          </span>`
+        : null}
+      <span>${tasks.length}</span>
+    </div>
+    ${tasks.map((t) =>
+      html`<${TaskRow}
+        key=${t.id}
+        task=${t}
+        today=${state.today}
+        selected=${pickedSet.has(t.id)}
+        hasContext=${!!(t.contextId && state.contexts[t.contextId])}
+        actions=${actions}
+        tagOpen=${tagOpenFor(t, tagLine)}
+        added=${added?.[t.id]?.addedDate ?? null}
+        addedTruncated=${!!added?.[t.id]?.truncated}
+      />`
+    )}
+  </section>`;
+};
 
 const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions, added }) =>
   html`<section data-group=${cls}>
@@ -1123,7 +1204,37 @@ const Timeline = ({ history, error, log, onRemove }) => {
   </div>`;
 };
 
-const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
+/**
+ * 詳細ペインのエピックの欄。候補（datalist）は今使われているエピック名。Enter か「設定」で付ける・変える、「外す」で外す。
+ * サーバー側の値が変わったときだけ入力欄へ取り込む（入力中の値を戻さない）
+ */
+const EpicInput = ({ task, names, actions }) => {
+  const [value, setValue] = useState(task.epic ?? '');
+  const prev = useRef(task.epic);
+  useEffect(() => {
+    if (prev.current !== task.epic) setValue(task.epic ?? '');
+    prev.current = task.epic;
+  }, [task.epic]);
+  const v = value.trim();
+  const save = () => v && v !== task.epic && actions.setEpic(task, v);
+  return html`<div class="due-row epic-row" data-epic-row>
+    <input
+      type="text"
+      aria-label="エピック"
+      placeholder="エピック名（候補から選ぶか入力）"
+      list="epic-names"
+      value=${value}
+      onInput=${(e) => setValue(e.currentTarget.value)}
+      onKeyDown=${(e) => e.key === 'Enter' && !e.isComposing && save()}
+    />
+    <datalist id="epic-names">${names.map((n) => html`<option key=${n} value=${n}></option>`)}</datalist>
+    <button type="button" disabled=${!v || v === task.epic} onClick=${save}>設定</button>
+    <button type="button" disabled=${!task.epic} onClick=${() => actions.setEpic(task, null)}>外す</button>
+    <button type="button" disabled=${!task.epic} data-epic-show title="このエピックの進み具合とタスクを見る" onClick=${() => actions.selectEpic(task.epic)}>エピックを見る</button>
+  </div>`;
+};
+
+const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames }) => {
   // コンテキストの本文に未保存の変更があるか（ContextEditor から受け取り、参照リンクの追加フォームに渡す）
   const [ctxDirty, setCtxDirty] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -1193,6 +1304,8 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
         </button>
         <button type="button" disabled=${!task.due} onClick=${() => actions.setDue(task, null)}>削除</button>
       </div>
+      <h2>エピック</h2>
+      <${EpicInput} task=${task} names=${epicNames} actions=${actions} />
     </div>
 
     ${task.children.length
@@ -1213,6 +1326,138 @@ const TaskDetail = ({ task, historyId, context, note, today, actions }) => {
 
     <h2>コンテキスト（ローカル）</h2>
     <${ContextEditor} task=${task} context=${context} actions=${actions} onDirtyChange=${setCtxDirty} />
+  </div>`;
+};
+
+/** エピックの並び。未完了の一番近い期限が早い順、同じ（期限なし同士を含む）なら名前順（エピック別の表示と同じ） */
+const byEpicOrder = (a, b) => {
+  const x = a.nextDue ?? '9999-99-99';
+  const y = b.nextDue ?? '9999-99-99';
+  return x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name, 'ja');
+};
+const epicPct = (e) => (e && e.total ? Math.round((e.done / e.total) * 100) : 0);
+const shortDate = (d) => d.slice(5).replace('-', '/');
+
+/** 左のエピック一覧の 1 行。名前・細い進み具合の棒・完了 / 全体・未完了の一番近い期限 */
+const EpicSideItem = ({ epic, selected, onPick }) =>
+  html`<li>
+    <button
+      type="button"
+      class=${`epic-side-item${selected ? ' selected' : ''}${epic.total > 0 && epic.done === epic.total ? ' complete' : ''}`}
+      data-epic-item=${epic.name}
+      aria-current=${selected ? 'true' : null}
+      title=${`${epic.name}\n完了 ${epic.done} 件 / 全体 ${epic.total} 件${epic.nextDue ? `\n未完了の一番近い期限 ${epic.nextDue}` : ''}\nクリックでエピックの詳細を開く`}
+      onClick=${() => onPick(epic.name)}
+    >
+      <span class="epic-side-name"><span class="epic-mark" aria-hidden="true">◆</span><span class="epic-name">${epic.name}</span></span>
+      <span class="epic-side-meta">
+        <span class="epic-bar" aria-hidden="true"><span class="epic-bar-fill" style=${`width: ${epicPct(epic)}%`}></span></span>
+        <span class="epic-count">${epic.done}/${epic.total}</span>
+        <span class="epic-next">${epic.nextDue ? `次 ${shortDate(epic.nextDue)}` : ''}</span>
+      </span>
+    </button>
+  </li>`;
+
+/**
+ * タスク一覧の左のエピック一覧。普段は細い帯（エピックの数と開くボタン）に畳み、開くと一覧の左に固定幅で並べる。
+ * 一覧の列が狭いとき（CSS の @container epic-col）は帯を出さず、表示の切り替えの行のボタンから開き、一覧の上に重ねる。
+ * すべて完了したエピックは下の「完了」に畳む
+ */
+const EpicSidebar = ({ epics, error, open, onToggle, selectedName, onPick }) => {
+  const sorted = useMemo(() => (epics ? [...epics].sort(byEpicOrder) : null), [epics]);
+  const active = sorted?.filter((e) => e.done < e.total) ?? [];
+  const complete = sorted?.filter((e) => e.total > 0 && e.done === e.total) ?? [];
+  return html`<aside class=${`epic-side${open ? ' open' : ''}`} data-epic-side aria-label="エピック一覧">
+    <button
+      type="button"
+      class="epic-rail"
+      data-epic-rail
+      aria-expanded=${open}
+      aria-controls="epic-side-panel"
+      title=${open ? 'エピック一覧を閉じる' : 'エピック一覧を開く'}
+      onClick=${onToggle}
+    >
+      <span class="epic-mark" aria-hidden="true">◆</span>
+      <span class="epic-rail-count">${sorted ? active.length : '–'}</span>
+      <span class="epic-rail-label">エピック</span>
+    </button>
+    ${open
+      ? html`<div class="epic-side-panel panel" id="epic-side-panel" data-epic-panel>
+          <div class="epic-side-head">
+            <span>エピック</span>
+            <span class="meta">${sorted ? `${active.length} 件` : ''}</span>
+            <button type="button" class="epic-side-close" aria-label="エピック一覧を閉じる" title="閉じる" onClick=${onToggle}>«</button>
+          </div>
+          ${sorted === null
+            ? html`<div class="meta epic-side-empty">${error ? 'エピックの進み具合を読み込めません' : '読み込み中…'}</div>`
+            : sorted.length === 0
+            ? html`<div class="meta epic-side-empty">エピックはまだありません。詳細ペインの「エピック」で付けられます</div>`
+            : html`<ul class="epic-side-list">
+                ${active.map((e) => html`<${EpicSideItem} key=${e.name} epic=${e} selected=${e.name === selectedName} onPick=${onPick} />`)}
+              </ul>
+              ${complete.length
+                ? html`<details class="epic-side-done">
+                    <summary>完了 <span class="meta">${complete.length}</span></summary>
+                    <ul class="epic-side-list">
+                      ${complete.map((e) => html`<${EpicSideItem} key=${e.name} epic=${e} selected=${e.name === selectedName} onPick=${onPick} />`)}
+                    </ul>
+                  </details>`
+                : null}`}
+        </div>`
+      : null}
+  </aside>`;
+};
+
+/**
+ * エピックの詳細（右のペイン）。進み具合と、表示中のノートの未完了のタスク（押すとそのタスクの詳細へ）、
+ * 過去のノートを含めた完了したタスク（完了日の新しい順）を出す。一覧をこのエピックで絞り込むボタンを置く（読むだけ。名前の変更はしない）
+ */
+const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, actions }) => {
+  const open = useMemo(() => (tasks ?? []).filter((t) => t.epic === name && !t.checked && t.status !== '-'), [tasks, name]);
+  const completed = summary?.completed ?? [];
+  // 進み具合が無いときの理由。取れなかった（エラー）／取れたがこのエピックが無い（最後のタスクを消した・エピックを外した）／まだ届いていない
+  const missing = summary ? null : error && !loaded ? 'エピックの進み具合を読み込めません' : loaded ? 'このエピックのタスクはありません' : null;
+  return html`<div class="epic-detail" data-epic-detail=${name}>
+    <h2>エピック</h2>
+    <div class="epic-detail-name"><span class="epic-mark" aria-hidden="true">◆</span>${name}</div>
+    <div class="epic-detail-progress" data-epic-detail-progress>
+      <span class="epic-bar epic-bar-wide" aria-hidden="true"><span class="epic-bar-fill" style=${`width: ${epicPct(summary)}%`}></span></span>
+      <span class="epic-count">${summary ? `${summary.done}/${summary.total}` : '–'}</span>
+      <span class="meta" data-epic-detail-status>${summary ? `完了 ${summary.done} 件 · 未完了 ${open.length} 件${summary.nextDue ? ` · 次の期限 ${summary.nextDue}` : ''}` : missing ?? ''}</span>
+    </div>
+    <div class="epic-detail-actions">
+      <button type="button" aria-pressed=${filtering} class=${filtering ? 'active' : ''} data-epic-detail-filter onClick=${() => actions.filterEpic(name)}>
+        ${filtering ? '一覧の絞り込みを解除' : '一覧をこのエピックで絞り込む'}
+      </button>
+    </div>
+    <h2>未完了（表示中のノート） <span class="meta">${open.length}</span></h2>
+    ${open.length === 0
+      ? html`<div class="meta">なし</div>`
+      : html`<ul class="epic-task-list" data-epic-open>
+          ${open.map((t) => {
+            const label = dueLabel(t.due, today, false);
+            const cls = t.group === 'overdue' ? ' overdue' : t.group === 'week' ? (isNearDue(t.due, today) ? ' near' : ' soon') : '';
+            return html`<li key=${t.id}>
+              <button type="button" class="epic-task" data-epic-task=${t.id} title=${`${t.body}\nクリックでタスクの詳細を開く`} onClick=${() => actions.select(t.id)}>
+                <span class="epic-task-body">${wikiText(stripTags(t.body))}</span>
+                <span class=${`epic-task-due${cls}`}>${label ? label.text : ''}</span>
+              </button>
+            </li>`;
+          })}
+        </ul>`}
+    <h2>完了 <span class="meta">${summary ? completed.length : loaded ? 0 : '–'}</span></h2>
+    ${!summary
+      ? html`<div class="meta">${missing ? (loaded ? 'なし' : missing) : '読み込み中…'}</div>`
+      : completed.length === 0
+      ? html`<div class="meta">なし</div>`
+      : html`<ul class="epic-task-list" data-epic-done>
+          ${completed.map((c, i) =>
+            html`<li key=${`${c.taskId ?? ''}\u0000${c.doneDate}\u0000${i}`} class="epic-task done" title=${c.body}>
+              <span class="epic-task-date">${c.doneDate}</span>
+              <span class="epic-task-body">${wikiText(stripTags(c.body))}</span>
+            </li>`
+          )}
+        </ul>`}
   </div>`;
 };
 
@@ -1477,6 +1722,24 @@ const listBounds = (mainW) => {
 };
 const clampListWidth = (w, b) => Math.round(Math.min(Math.max(w, b.min), b.max));
 
+/** この幅未満の列では、エピック一覧を一覧の上に重ねて開く（CSS の @container epic-col (max-width: 599px) と同じ） */
+const EPIC_OVERLAY_W = 600;
+/** 列（一覧 + エピック一覧）が EPIC_OVERLAY_W 未満か。ResizeObserver で幅を見て、境目をまたいだときだけ state を変える */
+const useColNarrow = (ref) => {
+  const [narrow, setNarrow] = useState(false);
+  // 描く前に測る（狭い列で、覚えている広い列の「開く」が一瞬出ないように）
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setNarrow(el.clientWidth < EPIC_OVERLAY_W);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return narrow;
+};
+
 const useListWidth = (mainRef) => {
   const [stored, setStored] = useState(loadListWidth);
   const [mainW, setMainW] = useState(0);
@@ -1711,6 +1974,69 @@ const App = () => {
     };
   }, [version]);
 
+  // エピックごとの進み具合（/api/epics）。追加日と同じく、状態の version が進んだときだけ取り直し、内容が同じなら前の参照を残す
+  const [epics, setEpics] = useState(null);
+  const [epicsError, setEpicsError] = useState(false);
+  useEffect(() => {
+    if (version === undefined) return;
+    let alive = true;
+    api.epics().then(
+      (r) => {
+        if (!alive) return;
+        setEpics((prev) => (prev && sameJson(prev, r.epics) ? prev : r.epics));
+        setEpicsError(false);
+      },
+      // 取れなければ前の値のまま。まだ 1 度も取れていなければ、読み込み中ではなく「読み込めません」と出す
+      () => alive && setEpicsError(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [version]);
+  // 一覧の行のエピックのチップを押して選んだエピック（1 つ）。検索・件数の絞り込みと同時に効く
+  const [epicFilter, setEpicFilter] = useState(null);
+  // 一覧と左のエピック一覧をまとめた列（幅の仕切り・縦長の高さの仕切りはこの列の大きさで測る）
+  const colRef = useRef(null);
+  // 列が狭い（EPIC_OVERLAY_W 未満。CSS の @container epic-col と同じ区切り）ときは、エピック一覧を一覧の上に重ねて開く。
+  // 重ねる開閉は覚えず（再読み込みでは必ず閉じた状態から）、広い列の開閉（epicSide。localStorage に覚える）とは別に持つ
+  const colNarrow = useColNarrow(colRef);
+  const [epicSide, setEpicSide] = useState(loadEpicSide);
+  const [epicOverlay, setEpicOverlay] = useState(false);
+  const narrowRef = useRef(colNarrow);
+  narrowRef.current = colNarrow;
+  const toggleEpicSide = useCallback(() => {
+    if (narrowRef.current) {
+      setEpicOverlay((o) => !o);
+      return;
+    }
+    setEpicSide((o) => {
+      saveEpicSide(!o);
+      return !o;
+    });
+  }, []);
+  const epicSideOpen = colNarrow ? epicOverlay : epicSide;
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = colNarrow && epicOverlay;
+  // 重ねた一覧を閉じたら ◆ にフォーカスを戻すか（エピックを選んで閉じたとき・外側を押したときは戻さない）
+  const overlayReturnFocus = useRef(true);
+  const prevOverlay = useRef(false);
+  useEffect(() => {
+    const isOpen = colNarrow && epicOverlay;
+    if (isOpen && !prevOverlay.current) document.querySelector('[data-epic-side] .epic-side-close')?.focus();
+    else if (!isOpen && prevOverlay.current && colNarrow && overlayReturnFocus.current) document.querySelector('[data-epic-toggle]')?.focus();
+    prevOverlay.current = isOpen;
+    overlayReturnFocus.current = true;
+    if (!isOpen) return;
+    // 重ねた一覧の外を押したら閉じる（◆ ボタンは自分で開閉するので除く）
+    const onDown = (e) => {
+      if (e.target.closest?.('[data-epic-side], [data-epic-toggle]')) return;
+      overlayReturnFocus.current = false;
+      setEpicOverlay(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [colNarrow, epicOverlay]);
+
   const apply = useCallback((next) => {
     if (next.unchanged) return;
     window.__vaultName = next.vaultName;
@@ -1893,6 +2219,10 @@ const App = () => {
       reorder,
       dragStart,
       filterTag: (tag) => setQuery(`#${tag}`),
+      filterEpic: (name) => setEpicFilter((prev) => (prev === name ? null : name)),
+      // エピックを付ける・変える・外す（空なら外す）。照合キーは変わらないので、行の id は変わらない
+      setEpic: (task, epic) =>
+        idle() && run(() => api.post('/api/task/epic', { ...target(task), epic }), epic ? 'エピックを設定しました' : 'エピックを外しました'),
       /**
        * 行のクリック。普通のクリックはその 1 行だけ（複数選択は解除）、Ctrl（⌘）+クリックは選択に足す・外す、
        * Shift+クリックはアンカーからクリックした行までを表示順で選ぶ。詳細ペインには最後にクリックした行を出す
@@ -1924,6 +2254,16 @@ const App = () => {
         focus(id);
       },
       clearPick: () => setPicked([]),
+      // エピックの詳細を開く。一覧の上に重ねて開いているとき（狭い列）は、詳細が見えるようにエピック一覧を閉じる
+      selectEpic: (name) => {
+        setPicked([]);
+        setSelected({ kind: 'epic', id: name, line: -1, slot: ++slotRef.current });
+        // 重ねて開いていたら（狭い列）、詳細が見えるよう閉じる。広い列の開閉（覚えている方）は変えない
+        if (narrowRef.current) {
+          overlayReturnFocus.current = false;
+          setEpicOverlay(false);
+        }
+      },
       selectOrphan: (id) => {
         setPicked([]);
         setSelected({ kind: 'orphan', id, line: -1, slot: ++slotRef.current });
@@ -2141,12 +2481,40 @@ const App = () => {
   const filtered = useMemo(() => {
     if (!state) return [];
     const q = query.trim().toLowerCase();
-    if (!q && dueFilter.length === 0) return state.tasks;
+    if (!q && dueFilter.length === 0 && !epicFilter) return state.tasks;
     return state.tasks.filter((t) =>
+      (!epicFilter || t.epic === epicFilter) &&
       (dueFilter.length === 0 || matchesAnyDueFilter(t, dueFilter, state.today)) &&
       (!q || [t.body, ...t.children, ...t.tags.map((x) => `#${x}`)].some((s) => s.toLowerCase().includes(q)))
     );
-  }, [state?.tasks, state?.today, query, dueFilter]);
+  }, [state?.tasks, state?.today, query, dueFilter, epicFilter]);
+
+  const epicSummaries = useMemo(() => new Map((epics ?? []).map((e) => [e.name, e])), [epics]);
+  // エピック別の表示のグループ。並びは、未完了の一番近い期限が早い順 → 名前順。エピックなしは最後。グループの中はノートの行順
+  const epicGroups = useMemo(() => {
+    if (view !== 'epic') return [];
+    const by = new Map();
+    for (const t of filtered) {
+      const k = t.epic ?? '';
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(t);
+    }
+    const nextDue = (name, tasks) => {
+      const local = tasks.filter((t) => !t.checked && t.due && /^\d{4}-\d{2}-\d{2}$/.test(t.due)).map((t) => t.due).sort()[0] ?? null;
+      const remote = epicSummaries.get(name)?.nextDue ?? null;
+      return [local, remote].filter(Boolean).sort()[0] ?? '9999-99-99';
+    };
+    return [...by.entries()]
+      .filter(([k]) => k !== '')
+      .map(([name, tasks]) => ({ name, tasks, sortDue: nextDue(name, tasks) }))
+      .sort((a, b) => (a.sortDue < b.sortDue ? -1 : a.sortDue > b.sortDue ? 1 : a.name.localeCompare(b.name, 'ja')))
+      .concat(by.has('') ? [{ name: null, tasks: by.get('') }] : []);
+  }, [view, filtered, epicSummaries]);
+  // 詳細ペインのエピックの入力候補（今のノートのエピックと、過去のノートで数えたエピック）
+  const epicNames = useMemo(
+    () => [...new Set([...(state?.tasks ?? []).map((t) => t.epic).filter(Boolean), ...(epics ?? []).map((e) => e.name)])].sort((a, b) => a.localeCompare(b, 'ja')),
+    [state?.tasks, epics],
+  );
 
   const grouped = useMemo(() => {
     const g = { overdue: [], week: [], later: [], none: [], done: [] };
@@ -2179,10 +2547,12 @@ const App = () => {
   // Shift+クリックの範囲に使う表示順（期限別では各グループの順、完了は最後）
   const visible = view === 'note'
     ? filtered
+    : view === 'epic'
+    ? epicGroups.flatMap((g) => g.tasks)
     : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
   selRef.current = { picked: pickedIds, visible: visible.map((t) => t.id), primaryId: selectedTask?.id ?? null };
   // 並べ替えはノート順の表示で、検索欄が空で件数の絞り込みも無いときだけ
-  const movable = view === 'note' && query.trim() === '' && dueFilter.length === 0 && !!state?.note;
+  const movable = view === 'note' && query.trim() === '' && dueFilter.length === 0 && !epicFilter && !!state?.note;
   // 別のタスクを選んだら詳細ペインの中を先頭に戻す。1 カラム（スマホ幅）では詳細ペインまでスクロールする
   const detailRef = useRef(null);
   useEffect(() => {
@@ -2241,6 +2611,11 @@ const App = () => {
     const onEsc = (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      // 重ねて開いたエピック一覧があれば、まずそれを閉じる（フォーカスは ◆ に戻る）
+      if (overlayOpenRef.current) {
+        setEpicOverlay(false);
+        return;
+      }
       if (selRef.current.picked.length > 1) setPicked([]);
     };
     // Delete（Mac は Backspace も）で選択中のタスクを削除する（確認あり。対象は見えている行だけ）。
@@ -2303,10 +2678,28 @@ const App = () => {
       ].filter(Boolean).join('; ')}
       ref=${mainRef}
     >
+      <div class=${`list-col${epicSideOpen ? ' epic-open' : ''}`} data-list-col ref=${colRef}>
+      <${EpicSidebar}
+        epics=${epics}
+        error=${epicsError}
+        open=${epicSideOpen}
+        onToggle=${toggleEpicSide}
+        selectedName=${selected?.kind === 'epic' ? selected.id : null}
+        onPick=${actions.selectEpic}
+      />
       <div class="panel list-panel" data-list ref=${listRef}>
         <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} done=${state?.done} filter=${dueFilter} onToggleFilter=${toggleDueFilterKey} />
         <${AddForm} actions=${actions} disabled=${busy || !note} />
         <div class="view-switch" role="tablist" aria-label="一覧の表示">
+          <button
+            type="button"
+            class=${`epic-toggle-inline${epicSideOpen ? ' active' : ''}`}
+            data-epic-toggle
+            aria-expanded=${epicSideOpen}
+            aria-controls="epic-side-panel"
+            title=${epicSideOpen ? 'エピック一覧を閉じる' : 'エピック一覧を開く'}
+            onClick=${toggleEpicSide}
+          ><span class="epic-mark" aria-hidden="true">◆</span></button>
           ${VIEWS.map((v) =>
             html`<button
               key=${v.id}
@@ -2320,6 +2713,17 @@ const App = () => {
               ${v.label}
             </button>`
           )}
+          <span class="epic-filter-slot">
+            ${epicFilter
+              ? html`<button
+                  type="button"
+                  class="epic-filter"
+                  data-epic-filter=${epicFilter}
+                  title=${`エピック「${epicFilter}」で絞り込み中。押すと解除`}
+                  onClick=${() => setEpicFilter(null)}
+                ><span class="epic-mark" aria-hidden="true">◆</span><span class="epic-name">${epicFilter}</span><span class="epic-x" aria-hidden="true">×</span></button>`
+              : null}
+          </span>
         </div>
         <${IdBar}
           missing=${state?.missingIds ?? 0}
@@ -2366,6 +2770,23 @@ const App = () => {
             added=${added}
           />`
         )}
+        ${view !== 'epic'
+          ? null
+          : epicGroups.length === 0
+          ? html`<section data-group="epic"><div class="empty">なし</div></section>`
+          : epicGroups.map((g) =>
+            html`<${EpicGroup}
+              key=${g.name ?? ''}
+              name=${g.name}
+              summary=${g.name ? epicSummaries.get(g.name) ?? null : null}
+              tasks=${g.tasks}
+              state=${state}
+              pickedSet=${pickedSet}
+              tagLine=${tagLine}
+              actions=${actions}
+              added=${added}
+            />`
+          )}
         ${view !== 'due' ? null : html`<details class="group" data-group="done">
           <summary><div class="group-title"><span>完了</span><span>${grouped.done.length}</span></div></summary>
           ${grouped.done.map((t) =>
@@ -2391,17 +2812,18 @@ const App = () => {
             )}
         </section>
       </div>
+      </div>
       ${portrait
         ? html`<${RowResizer}
           ratio=${listRatio}
-          listRef=${listRef}
+          listRef=${colRef}
           onChange=${setListRatio}
           onCommit=${commitListRatio}
         />`
         : html`<${ColResizer}
           width=${listW.width}
           bounds=${listW.bounds}
-          listRef=${listRef}
+          listRef=${colRef}
           onChange=${listW.setStored}
           onCommit=${commitListWidth}
         />`}
@@ -2415,6 +2837,19 @@ const App = () => {
             note=${note}
             today=${state.today}
             actions=${actions}
+            epicNames=${epicNames}
+          />`
+          : selected?.kind === 'epic'
+          ? html`<${EpicDetail}
+            key=${selected.slot}
+            name=${selected.id}
+            summary=${epicSummaries.get(selected.id) ?? null}
+            loaded=${epics !== null}
+            error=${epicsError}
+            tasks=${state?.tasks}
+            today=${state?.today}
+            filtering=${epicFilter === selected.id}
+            actions=${actions}
           />`
           : selectedOrphan
           ? html`<${OrphanDetail}
@@ -2424,7 +2859,7 @@ const App = () => {
             tasks=${state.tasks}
             actions=${actions}
           />`
-          : html`<div class="placeholder">左の一覧からタスクを選ぶと、詳細とコンテキストが出ます。</div>`}
+          : html`<div class="placeholder">左の一覧からタスクを選ぶと、詳細とコンテキストが出ます。エピックはエピック一覧（一覧の左）から選べます。</div>`}
       </div>
     </main>
   </div>`;

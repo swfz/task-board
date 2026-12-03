@@ -23,6 +23,7 @@ import {
   newTaskLine,
   normalizeKey,
   setDueLine,
+  setEpicLine,
   taskIdOf,
   toggleLine,
   withTaskId,
@@ -63,6 +64,8 @@ const vault = new Vault(CONFIG.vault, CONFIG.backupDir);
 const store = new ContextStore(CONFIG.contextDir);
 const board = new Board(vault, store, basename(vault.root));
 const history = new HistoryService(vault);
+/** エピックの進み具合（`/api/epics`）の、状態の version ごとの計算 */
+let epicsCache: { version: number; p: Promise<{ noteDate: string | null; epics: unknown[] }> } | null = null;
 /** 一覧の追加日（`/api/task/added`）の、状態の version ごとの計算 */
 let addedCache: { version: number; p: Promise<{ noteDate: string; added: Record<string, unknown> }> } | null = null;
 
@@ -263,6 +266,17 @@ const handleGet = async (url: URL): Promise<Reply> => {
     }
     return json(await addedCache.p);
   }
+  if (url.pathname === '/api/epics') {
+    // エピックごとの進み具合。画面は状態の version が進んだときだけ取り直す。同じ version への同時のリクエストは計算を共有する
+    const s = board.current() ?? (await board.refresh());
+    if (!s.note) return json({ noteDate: null, epics: [] });
+    if (epicsCache?.version !== s.version) {
+      const p = board.epics(s.note.date).then((epics) => ({ noteDate: s.note!.date, epics }));
+      epicsCache = { version: s.version, p };
+      p.catch(() => epicsCache?.p === p && (epicsCache = null));
+    }
+    return json(await epicsCache.p);
+  }
   if (url.pathname === '/api/done') {
     // 完了の推移。days は 7〜DONE_HISTORY_MAX_DAYS 日（範囲外は丸める）
     const days = Math.min(DONE_HISTORY_MAX_DAYS, Math.max(7, Math.floor(Number(url.searchParams.get('days') ?? 91) || 7)));
@@ -308,6 +322,18 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
           const key = normalizeKey(t.original);
           const linkedId = contextToFollow(board.current()?.tasks, t.line, t.original, await store.list(), key);
           if (linkedId) await store.update(linkedId, { taskId: newId }, false);
+        }),
+      );
+    }
+    case '/api/task/epic': {
+      const t = lineTarget(body);
+      const epic = body.epic === null || body.epic === undefined ? null : str(body.epic, 'epic');
+      // 入力の検証はキューに入る前に行う（400）
+      setEpicLine(t.original, epic);
+      return json(
+        await mutate(async () => {
+          // エピックは照合キーに入らないので、キーは変わらない。行に ID が無ければ、期限と同じく同時に付ける
+          await applyLineEdit(lineEditDeps(), t, (newId) => setEpicLine(t.original, epic, newId));
         }),
       );
     }
