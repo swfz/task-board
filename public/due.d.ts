@@ -22,6 +22,12 @@ export declare const matchesDueFilter: (
   filter: DueFilter | null,
   today: string,
 ) => boolean;
+export declare const matchesAnyDueFilter: (
+  t: { due: string | null; group: string; checked: boolean; status: string },
+  filters: DueFilter[],
+  today: string,
+) => boolean;
+export declare const toggleDueFilter: (filters: DueFilter[], f: DueFilter) => DueFilter[];
 export declare const dueSummary: (
   tasks: { due: string | null; group: string; checked: boolean; status: string }[] | null | undefined,
   today: string,

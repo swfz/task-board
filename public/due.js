@@ -66,6 +66,12 @@ export const matchesDueFilter = (t, filter, today) => {
   }
 };
 
+/** 選んだ区分（複数）のどれかに入るか。件数を複数押したときの絞り込み（OR）。空なら false */
+export const matchesAnyDueFilter = (t, filters, today) => filters.some((f) => matchesDueFilter(t, f, today));
+
+/** 区分の選択を切り替える（入っていれば外し、無ければ足す）。並びは DUE_FILTERS の順にそろえる */
+export const toggleDueFilter = (filters, f) => DUE_FILTERS.filter((x) => (x === f) !== filters.includes(x));
+
 /**
  * 一覧の上に出す件数。まだやっていないタスク（完了 x / X と取り消し - を除く）のうち、
  * - overdue: 期限を過ぎたもの
