@@ -1941,6 +1941,36 @@ body.row-dragging * {
   margin: 0;
   padding: 0;
 }
+/* 絞り込みボタンを行の右上に重ねる */
+.epic-side-li {
+  position: relative;
+}
+.epic-side-filter {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.epic-side-filter:hover {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--border);
+}
+.epic-side-filter.active {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+  color: var(--accent);
+}
 /* 1 行は 2 段（名前 / 棒・完了と全体・次の期限）で高さ固定 */
 .epic-side-item {
   display: flex;
@@ -1975,6 +2005,8 @@ body.row-dragging * {
   gap: 4px;
   min-width: 0;
   white-space: nowrap;
+  /* 右上の絞り込みボタンの分を空けておく */
+  padding-right: 24px;
 }
 .epic-side-meta {
   display: flex;

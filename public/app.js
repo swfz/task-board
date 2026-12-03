@@ -1395,9 +1395,13 @@ const byEpicOrder = (a, b) => {
 const epicPct = (e) => (e && e.total ? Math.round((e.done / e.total) * 100) : 0);
 const shortDate = (d) => d.slice(5).replace('-', '/');
 
-/** 左のエピック一覧の 1 行。名前・細い進み具合の棒・完了 / 全体・未完了の一番近い期限 */
-const EpicSideItem = ({ epic, selected, onPick }) =>
-  html`<li>
+/**
+ * 左のエピック一覧の 1 行。名前・細い進み具合の棒・完了 / 全体・未完了の一番近い期限。
+ * 行のクリックで詳細を開き、右上の絞り込みボタンでタスク一覧をそのエピックに絞る（もう一度押すと外す）。
+ * ボタンは行と別の要素にして、常に同じ位置に置く（絞り込みの有無で名前の幅を変えない）
+ */
+const EpicSideItem = ({ epic, selected, filtering, onPick, onFilter }) =>
+  html`<li class="epic-side-li">
     <button
       type="button"
       class=${`epic-side-item${selected ? ' selected' : ''}${epic.total > 0 && epic.done === epic.total ? ' complete' : ''}`}
@@ -1413,6 +1417,17 @@ const EpicSideItem = ({ epic, selected, onPick }) =>
         <span class="epic-next">${epic.nextDue ? `次 ${shortDate(epic.nextDue)}` : ''}</span>
       </span>
     </button>
+    <button
+      type="button"
+      class=${`epic-side-filter${filtering ? ' active' : ''}`}
+      data-epic-side-filter=${epic.name}
+      aria-pressed=${filtering}
+      aria-label=${`タスク一覧をエピック「${epic.name}」で絞り込む`}
+      title=${filtering ? '絞り込みを外す' : 'タスク一覧をこのエピックで絞り込む'}
+      onClick=${() => onFilter(epic.name)}
+    >
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M1.5 2h13a.5.5 0 0 1 .38.82L10 8.6V13a.5.5 0 0 1-.28.45l-3 1.5A.5.5 0 0 1 6 14.5V8.6L1.12 2.82A.5.5 0 0 1 1.5 2Z" /></svg>
+    </button>
   </li>`;
 
 /**
@@ -1420,7 +1435,7 @@ const EpicSideItem = ({ epic, selected, onPick }) =>
  * 一覧の列が狭いとき（CSS の @container epic-col）は帯を出さず、表示の切り替えの行のボタンから開き、一覧の上に重ねる。
  * すべて完了したエピックは下の「完了」に畳む
  */
-const EpicSidebar = ({ epics, error, open, onToggle, selectedName, onPick }) => {
+const EpicSidebar = ({ epics, error, open, onToggle, selectedName, onPick, filterName, onFilter }) => {
   const sorted = useMemo(() => (epics ? [...epics].sort(byEpicOrder) : null), [epics]);
   const active = sorted?.filter((e) => e.done < e.total) ?? [];
   const complete = sorted?.filter((e) => e.total > 0 && e.done === e.total) ?? [];
@@ -1450,13 +1465,13 @@ const EpicSidebar = ({ epics, error, open, onToggle, selectedName, onPick }) => 
             : sorted.length === 0
             ? html`<div class="meta epic-side-empty">エピックはまだありません。詳細ペインの「エピック」で付けられます</div>`
             : html`<ul class="epic-side-list">
-                ${active.map((e) => html`<${EpicSideItem} key=${e.name} epic=${e} selected=${e.name === selectedName} onPick=${onPick} />`)}
+                ${active.map((e) => html`<${EpicSideItem} key=${e.name} epic=${e} selected=${e.name === selectedName} filtering=${e.name === filterName} onPick=${onPick} onFilter=${onFilter} />`)}
               </ul>
               ${complete.length
                 ? html`<details class="epic-side-done">
                     <summary>完了 <span class="meta">${complete.length}</span></summary>
                     <ul class="epic-side-list">
-                      ${complete.map((e) => html`<${EpicSideItem} key=${e.name} epic=${e} selected=${e.name === selectedName} onPick=${onPick} />`)}
+                      ${complete.map((e) => html`<${EpicSideItem} key=${e.name} epic=${e} selected=${e.name === selectedName} filtering=${e.name === filterName} onPick=${onPick} onFilter=${onFilter} />`)}
                     </ul>
                   </details>`
                 : null}`}
@@ -2511,6 +2526,14 @@ const App = () => {
           setEpicOverlay(false);
         }
       },
+      // 左のエピック一覧の絞り込みボタン。重ねて開いているとき（狭い列）は、絞り込んだ一覧が見えるよう閉じる
+      filterEpicFromSide: (name) => {
+        setEpicFilter((prev) => (prev === name ? null : name));
+        if (narrowRef.current) {
+          overlayReturnFocus.current = false;
+          setEpicOverlay(false);
+        }
+      },
       selectOrphan: (id) => {
         setPicked([]);
         setSelected({ kind: 'orphan', id, line: -1, slot: ++slotRef.current });
@@ -2985,6 +3008,8 @@ const App = () => {
         onToggle=${toggleEpicSide}
         selectedName=${selected?.kind === 'epic' ? selected.id : null}
         onPick=${actions.selectEpic}
+        filterName=${epicFilter}
+        onFilter=${actions.filterEpicFromSide}
       />
       <div class="panel list-panel" data-list ref=${listRef}>
         <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} done=${state?.done} filter=${dueFilter} onToggleFilter=${toggleDueFilterKey} />
