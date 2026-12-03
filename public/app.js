@@ -405,7 +405,12 @@ const mergeState = (prev, next) => {
   const orphans = sameJson(prev.orphans, next.orphans) ? prev.orphans : next.orphans;
   const duplicateIds = sameJson(prev.duplicateIds, next.duplicateIds) ? prev.duplicateIds : next.duplicateIds;
   const done = sameJson(prev.done, next.done) ? prev.done : next.done;
-  return { ...next, tasks, contexts, orphans, duplicateIds, done };
+  const oldEpics = new Map((prev.epicContexts ?? []).map((c) => [c.id, c]));
+  const epicContexts = (next.epicContexts ?? []).map((c) => {
+    const o = oldEpics.get(c.id);
+    return o && sameJson(o, c) ? o : c;
+  });
+  return { ...next, tasks, contexts, orphans, duplicateIds, done, epicContexts };
 };
 
 /** props が浅く同じなら再描画しない（preact/compat の memo の代わり） */
@@ -932,7 +937,7 @@ const LINK_ICON_NODES = Object.fromEntries(
  * 1 か所にまとめ、サービスのアイコン（link-icons.js）を付けて出す。同じ URL は 1 行にし、どこに書かれていたかを右に添える。
  * 見出しのすぐ下にリンクを足すフォームを置く（足した先はコンテキスト。ctxDirty はコンテキストの本文に未保存の変更があるか）
  */
-const RefLinks = ({ task, context, ctxDirty, actions }) => {
+const RefLinks = ({ task, context, ctxDirty, onSave }) => {
   const links = useMemo(
     () =>
       collectLinks([
@@ -944,9 +949,14 @@ const RefLinks = ({ task, context, ctxDirty, actions }) => {
     [task.children, task.body, context?.body, context?.log],
   );
   return html`<h2>参照リンク</h2>
-    <${ContextLinkForm} task=${task} context=${context} dirty=${ctxDirty} actions=${actions} />
-    ${links.length
-      ? html`<ul class="ref-links" data-ref-links>
+    <${ContextLinkForm} context=${context} dirty=${ctxDirty} onSave=${onSave} />
+    <${RefLinkList} links=${links} />`;
+};
+
+/** 参照リンクの一覧（collectLinks の結果）。タスクとエピックの詳細で共通 */
+const RefLinkList = ({ links }) =>
+  links.length
+    ? html`<ul class="ref-links" data-ref-links>
       ${links.map((l) => {
         const k = linkKind(l.url);
         return html`<li key=${l.url}>
@@ -954,18 +964,17 @@ const RefLinks = ({ task, context, ctxDirty, actions }) => {
             <span class="ref-icon" role="img" title=${k.label} aria-label=${k.label}>${LINK_ICON_NODES[k.kind]}</span>
             <span class="ref-name">${l.name || linkTitle(l.url)}</span>
           </a>
-          <span class="ref-src">${l.sources.join('・')}</span>
+          <span class="ref-src" title=${l.sources.join('・')}>${l.sources.join('・')}</span>
         </li>`;
       })}
     </ul>`
-      : html`<div class="meta" data-ref-links-none>なし</div>`}`;
-};
+    : html`<div class="meta" data-ref-links-none>なし</div>`;
 
 /**
  * コンテキストの本文の末尾へ URL のリンクを 1 行（`- [表示名](URL)`、表示名が空なら `- URL`）足して、その場で保存する。
  * 本文に未保存の変更があるときは、その変更まで一緒に保存しないよう押せなくする
  */
-const ContextLinkForm = ({ task, context, dirty, actions }) => {
+const ContextLinkForm = ({ context, dirty, onSave }) => {
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
   const [sending, setSending] = useState(false);
@@ -976,7 +985,7 @@ const ContextLinkForm = ({ task, context, dirty, actions }) => {
     const body = appendLink(context?.body ?? '', url, name);
     if (body === null) return;
     setSending(true);
-    const ok = await actions.saveContext(task, context, body, 'リンクを追加しました');
+    const ok = await onSave(body, 'リンクを追加しました');
     setSending(false);
     if (ok) (setUrl(''), setName(''));
   };
@@ -1003,8 +1012,17 @@ const ContextLinkForm = ({ task, context, dirty, actions }) => {
   </form>`;
 };
 
-/** onDirtyChange: 本文に未保存の変更があるかを親へ知らせる（参照リンクの追加フォームを押せなくするため） */
-const ContextEditor = ({ task, context, actions, onDirtyChange }) => {
+/**
+ * onSave(body, okText) で保存する（タスクとエピックで保存先が違う）。
+ * onDirtyChange: 本文に未保存の変更があるかを親へ知らせる（参照リンクの追加フォームを押せなくするため）
+ */
+const ContextEditor = ({
+  context,
+  onSave,
+  onDirtyChange,
+  ariaLabel = 'コンテキスト',
+  placeholder = '背景・経緯・関係者・判断材料など（Markdown）。Vault の外に保存されます',
+}) => {
   const serverBody = context?.body ?? '';
   const [draft, setDraft] = useState(serverBody);
   // 本文があるときはプレビューで開き、中のリンクをそのまま押せるようにする
@@ -1021,7 +1039,7 @@ const ContextEditor = ({ task, context, actions, onDirtyChange }) => {
   }, [serverBody]);
   const save = async () => {
     setSaveState('saving');
-    const ok = await actions.saveContext(task, context, draft);
+    const ok = await onSave(draft);
     setSaveState(ok ? 'saved' : 'error');
   };
   const label = saveState === 'saving'
@@ -1045,8 +1063,8 @@ const ContextEditor = ({ task, context, actions, onDirtyChange }) => {
     <div class="ctx-area">
       ${tab === 'edit'
         ? html`<textarea
-          aria-label="コンテキスト"
-          placeholder="背景・経緯・関係者・判断材料など（Markdown）。Vault の外に保存されます"
+          aria-label=${ariaLabel}
+          placeholder=${placeholder}
           value=${draft}
           onInput=${(e) => setDraft(e.currentTarget.value)}
         ></textarea>`
@@ -1253,6 +1271,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
   const { history, error: historyError } = useHistory(task.key, historyId, task.raw, task.children.join('\n'), note.date);
   const addLog = useCallback((date, text) => actions.addLog(task, context, date, text), [task, context]);
   const removeLog = useCallback((entry) => actions.removeLog(context, entry), [context]);
+  const saveContext = useCallback((b, okText) => actions.saveContext(task, context, b, okText), [task, context]);
   const lineMeta = `${note.date} の ${task.line + 1} 行目${task.taskId ? ` / ID ${task.taskId}` : ''}${
     task.blockId ? ` / ^${task.blockId}` : ''
   }${task.duplicateId ? '（同じ ID の行が複数あります）' : ''}`;
@@ -1313,7 +1332,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
         <ul class="children">${task.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
       : html`<div class="sec-none"><h2>サブ項目</h2><div class="meta">なし</div></div>`}
 
-    <${RefLinks} task=${task} context=${context} ctxDirty=${ctxDirty} actions=${actions} />
+    <${RefLinks} task=${task} context=${context} ctxDirty=${ctxDirty} onSave=${saveContext} />
 
     <h2>作業の時系列</h2>
     <${LogForm} today=${today} onAdd=${addLog} />
@@ -1325,7 +1344,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
       : html`<div class="sec-none"><h2>リンク先ノート</h2><div class="meta">なし</div></div>`}
 
     <h2>コンテキスト（ローカル）</h2>
-    <${ContextEditor} task=${task} context=${context} actions=${actions} onDirtyChange=${setCtxDirty} />
+    <${ContextEditor} context=${context} onSave=${saveContext} onDirtyChange=${setCtxDirty} />
   </div>`;
 };
 
@@ -1408,13 +1427,146 @@ const EpicSidebar = ({ epics, error, open, onToggle, selectedName, onPick }) => 
   </aside>`;
 };
 
+/** 参照リンク・作業ログの出どころに添えるタスク名（長いと一覧の名前を押し出すので切る） */
+const taskLabel = (body) => {
+  const t = wikiText(stripTags(body ?? '')).trim();
+  return t.length > 16 ? `${t.slice(0, 16)}…` : t || '（無題）';
+};
+
+/** 進み具合が届く前の完了の一覧（毎回 [] を作ると集計の useMemo が描画のたびにやり直しになる） */
+const NO_COMPLETED = [];
+
+/** エピックのタスクの作業ログをまとめて出す件数の上限（新しい順） */
+const EPIC_TASK_LOG_MAX = 50;
+
 /**
- * エピックの詳細（右のペイン）。進み具合と、表示中のノートの未完了のタスク（押すとそのタスクの詳細へ）、
- * 過去のノートを含めた完了したタスク（完了日の新しい順）を出す。一覧をこのエピックで絞り込むボタンを置く（読むだけ。名前の変更はしない）
+ * エピックの作業ログ（消せる）と、エピックのタスクのコンテキストの作業ログ（読むだけ。タスク名を添える）を新しい順に 1 本にまとめる。
+ * タスクの分は EPIC_TASK_LOG_MAX 件まで
  */
-const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, actions }) => {
-  const open = useMemo(() => (tasks ?? []).filter((t) => t.epic === name && !t.checked && t.status !== '-'), [tasks, name]);
-  const completed = summary?.completed ?? [];
+const EpicTimeline = ({ log, taskLogs, onRemove }) => {
+  const items = useMemo(() => {
+    const own = (log ?? []).map((l, i) => ({ kind: 'epic', date: l.date, order: i, entry: l }));
+    const tasks = taskLogs
+      .map((l, i) => ({ kind: 'task', date: l.entry.date, order: i, entry: l.entry, task: l.task }))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.order - a.order)
+      .slice(0, EPIC_TASK_LOG_MAX);
+    return [...own, ...tasks].sort(
+      (a, b) => b.date.localeCompare(a.date) || (a.kind === b.kind ? b.order - a.order : a.kind === 'epic' ? -1 : 1),
+    );
+  }, [log, taskLogs]);
+  return html`<div class="timeline" data-epic-timeline>
+    ${items.length === 0
+      ? html`<div class="meta tl-empty">まだありません</div>`
+      : html`<ol class="tl-list">
+          ${items.map((it) =>
+            it.kind === 'epic'
+              ? html`<li key=${`e:${it.entry.id}`} class="tl-item log" data-tl="epic-log">
+                  <span class="tl-date">${it.date}</span>
+                  <span class="tl-kind">記録</span>
+                  <span class="tl-text" dangerouslySetInnerHTML=${{ __html: renderInline(it.entry.text) }}></span>
+                  <button type="button" class="tl-del" aria-label="作業ログを削除" title="削除" onClick=${() => onRemove(it.entry)}>×</button>
+                </li>`
+              : html`<li key=${`t:${it.task}:${it.entry.id}`} class="tl-item auto" data-tl="task-log">
+                  <span class="tl-date">${it.date}</span>
+                  <span class="tl-kind" title=${it.task}>${taskLabel(it.task)}</span>
+                  <span class="tl-text" dangerouslySetInnerHTML=${{ __html: renderInline(it.entry.text) }}></span>
+                </li>`
+          )}
+        </ol>`}
+  </div>`;
+};
+
+/**
+ * エピックの名前の変更。表示中のノートの `[epic:: ]` を書き換え、以前の名前はエピックのコンテキストに残す
+ * （過去のノートの行は前の名前のまま、進み具合では同じエピックとして数える）。入力中も行の高さは変えない
+ */
+const EpicRename = ({ name, filtering, actions }) => {
+  const [editing, setEditing] = useState(false);
+  const [to, setTo] = useState(name);
+  const [sending, setSending] = useState(false);
+  const next = to.replace(/\s+/g, ' ').trim();
+  const valid = next !== '' && next !== name && !/[[\]]/.test(next) && next.length <= 80;
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!valid || sending) return;
+    setSending(true);
+    const ok = await actions.renameEpic(name, next);
+    setSending(false);
+    if (ok) setEditing(false);
+  };
+  if (!editing) {
+    return html`<div class="epic-detail-actions">
+      <button type="button" aria-pressed=${filtering} class=${filtering ? 'active' : ''} data-epic-detail-filter onClick=${() => actions.filterEpic(name)}>
+        ${filtering ? '一覧の絞り込みを解除' : '一覧をこのエピックで絞り込む'}
+      </button>
+      <button type="button" data-epic-rename onClick=${() => (setTo(name), setEditing(true))}>名前を変更</button>
+    </div>`;
+  }
+  return html`<form class="epic-detail-actions" data-epic-rename-form onSubmit=${submit}>
+    <input
+      type="text"
+      aria-label="新しいエピック名"
+      value=${to}
+      ref=${(el) => el && !el.dataset.focused && ((el.dataset.focused = '1'), el.select())}
+      onInput=${(e) => setTo(e.currentTarget.value)}
+      onKeyDown=${(e) => e.key === 'Escape' && setEditing(false)}
+    />
+    <button class="primary" type="submit" disabled=${sending || !valid} title="表示中のノートの行の名前を書き換えます">変更</button>
+    <button type="button" onClick=${() => setEditing(false)}>取消</button>
+  </form>`;
+};
+
+/**
+ * エピックの詳細（右のペイン）。進み具合と、背景・目的（ローカルのコンテキスト）、参照リンク（エピックとそのタスクから集める）、
+ * 表示中のノートの未完了のタスク（押すとそのタスクの詳細へ）、過去のノートを含めた完了したタスク（完了日の新しい順）、
+ * 作業ログ（エピックの分とタスクの分をまとめる）を出す。一覧の絞り込みと名前の変更のボタンを置く。
+ * context はエピックのコンテキスト（まだ無ければ null。初めて保存したときに作る）。contexts はタスクのコンテキスト（id → コンテキスト）
+ */
+const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, context, contexts, actions }) => {
+  const [ctxDirty, setCtxDirty] = useState(false);
+  // 表示中のノートの行は名前が一致するものだけ（以前の名前の行は過去のノートにだけ残る。表示中のノートで以前の名前を使っていれば、
+  // それは別のエピックとして扱う。進み具合の epicStats・一覧・絞り込みと同じ）
+  const mine = useMemo(() => (tasks ?? []).filter((t) => t.epic === name && t.status !== '-'), [tasks, name]);
+  const open = useMemo(() => mine.filter((t) => !t.checked), [mine]);
+  const completed = summary?.completed ?? NO_COMPLETED;
+  // 参照リンク・作業ログを集めるタスク。表示中のノートの行と、過去のノートで完了した行（ID があればそのコンテキストも）
+  const ctxByTaskId = useMemo(
+    () => new Map(Object.values(contexts ?? {}).filter((c) => c.taskId).map((c) => [c.taskId, c])),
+    [contexts],
+  );
+  const sources = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const t of mine) {
+      if (t.taskId) seen.add(t.taskId);
+      out.push({ body: t.body, children: t.children, context: t.contextId ? contexts?.[t.contextId] : null });
+    }
+    for (const c of completed) {
+      if (c.taskId && seen.has(c.taskId)) continue;
+      if (c.taskId) seen.add(c.taskId);
+      out.push({ body: c.body, children: [], context: c.taskId ? ctxByTaskId.get(c.taskId) ?? null : null });
+    }
+    return out;
+  }, [mine, completed, contexts, ctxByTaskId]);
+  const links = useMemo(
+    () =>
+      collectLinks([
+        { source: '背景・目的', texts: [context?.body ?? ''] },
+        { source: '作業ログ', texts: (context?.log ?? []).map((l) => l.text) },
+        ...sources.map((s) => ({
+          source: taskLabel(s.body),
+          texts: [s.body, ...s.children, s.context?.body ?? '', ...(s.context?.log ?? []).map((l) => l.text)],
+        })),
+      ]),
+    [context?.body, context?.log, sources],
+  );
+  const taskLogs = useMemo(
+    () => sources.flatMap((s) => (s.context?.log ?? []).map((entry) => ({ task: wikiText(stripTags(s.body)), entry }))),
+    [sources],
+  );
+  const saveContext = useCallback((body, okText) => actions.saveEpicContext(name, context, body, okText), [name, context]);
+  const addLog = useCallback((date, text) => actions.addEpicLog(name, context, date, text), [name, context]);
+  const removeLog = useCallback((entry) => actions.removeEpicLog(context, entry), [context]);
   // 進み具合が無いときの理由。取れなかった（エラー）／取れたがこのエピックが無い（最後のタスクを消した・エピックを外した）／まだ届いていない
   const missing = summary ? null : error && !loaded ? 'エピックの進み具合を読み込めません' : loaded ? 'このエピックのタスクはありません' : null;
   return html`<div class="epic-detail" data-epic-detail=${name}>
@@ -1425,11 +1577,24 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, act
       <span class="epic-count">${summary ? `${summary.done}/${summary.total}` : '–'}</span>
       <span class="meta" data-epic-detail-status>${summary ? `完了 ${summary.done} 件 · 未完了 ${open.length} 件${summary.nextDue ? ` · 次の期限 ${summary.nextDue}` : ''}` : missing ?? ''}</span>
     </div>
-    <div class="epic-detail-actions">
-      <button type="button" aria-pressed=${filtering} class=${filtering ? 'active' : ''} data-epic-detail-filter onClick=${() => actions.filterEpic(name)}>
-        ${filtering ? '一覧の絞り込みを解除' : '一覧をこのエピックで絞り込む'}
-      </button>
+    <${EpicRename} key=${name} name=${name} filtering=${filtering} actions=${actions} />
+    <div class="meta epic-detail-aliases" data-epic-aliases title=${context?.aliases?.join('、') ?? ''}>
+      ${context?.aliases?.length ? `以前の名前: ${context.aliases.join('、')}` : ''}
     </div>
+
+    <h2>背景・目的</h2>
+    <${ContextEditor}
+      context=${context}
+      onSave=${saveContext}
+      onDirtyChange=${setCtxDirty}
+      ariaLabel="背景・目的"
+      placeholder="このエピックの背景・目的・ゴール・関係者など（Markdown）。Vault の外に保存されます"
+    />
+
+    <h2>参照リンク</h2>
+    <${ContextLinkForm} context=${context} dirty=${ctxDirty} onSave=${saveContext} />
+    <${RefLinkList} links=${links} />
+
     <h2>未完了（表示中のノート） <span class="meta">${open.length}</span></h2>
     ${open.length === 0
       ? html`<div class="meta">なし</div>`
@@ -1458,6 +1623,10 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, act
             </li>`
           )}
         </ul>`}
+
+    <h2>作業ログ</h2>
+    <${LogForm} today=${today} onAdd=${addLog} />
+    <${EpicTimeline} log=${context?.log} taskLogs=${taskLogs} onRemove=${removeLog} />
   </div>`;
 };
 
@@ -2462,6 +2631,45 @@ const App = () => {
         );
         return !!next;
       },
+      // エピックの背景・目的。コンテキストがまだ無ければサーバーが作る（id はほかの名前のものを上書きしないための確認）
+      saveEpicContext: async (name, context, body, okText = null) => {
+        const next = await run(() => api.post('/api/epic/context', { name, id: context?.id ?? '', body }), okText);
+        return !!next;
+      },
+      addEpicLog: async (name, context, date, text) => {
+        const next = await run(
+          () => api.post('/api/epic/log', { name, id: context?.id ?? '', date, text }),
+          '作業ログを記録しました',
+        );
+        return !!next;
+      },
+      removeEpicLog: async (context, entry) => {
+        if (!context) return false;
+        if (!window.confirm(`この作業ログを削除しますか？\n\n${entry.date} ${entry.text}`)) return false;
+        const next = await run(
+          () => api.post('/api/epic/log/delete', { id: context.id, logId: entry.id }),
+          '作業ログを削除しました',
+        );
+        return !!next;
+      },
+      /**
+       * エピックの名前を変える（表示中のノートの行を書き換える）。詳細の選択と一覧の絞り込みを新しい名前に付け替える
+       */
+      renameEpic: async (from, to) => {
+        const s = stateRef.current;
+        if (!s?.note || !idle()) return false;
+        const count = s.tasks.filter((t) => t.epic === from).length;
+        if (!window.confirm(`エピック「${from}」を「${to}」に変えますか？\n\n表示中のノート（${s.note.date}）の ${count} 行を書き換えます。過去のノートの行は前の名前のまま残り、進み具合では同じエピックとして数えます`)) return false;
+        const next = await run(
+          () => api.post('/api/epic/rename', { name: from, to, date: s.note.date }),
+          'エピックの名前を変えました',
+          () => {
+            setSelected((sel) => (sel?.kind === 'epic' && sel.id === from ? { ...sel, id: to } : sel));
+            setEpicFilter((prev) => (prev === from ? to : prev));
+          },
+        );
+        return !!next;
+      },
       discard: async (orphan) => {
         if (!window.confirm(`このコンテキストを破棄しますか？\n一覧から消えます（ファイルは残り、同じ本文の Todo が戻れば再び紐付きます）\n\n${orphan.task}`)) return false;
         const next = await run(() => api.post('/api/context/discard', { id: orphan.id }), '破棄しました', () => setSelected(null));
@@ -2489,6 +2697,7 @@ const App = () => {
     );
   }, [state?.tasks, state?.today, query, dueFilter, epicFilter]);
 
+  const epicContextByName = useMemo(() => new Map((state?.epicContexts ?? []).map((c) => [c.name, c])), [state?.epicContexts]);
   const epicSummaries = useMemo(() => new Map((epics ?? []).map((e) => [e.name, e])), [epics]);
   // エピック別の表示のグループ。並びは、未完了の一番近い期限が早い順 → 名前順。エピックなしは最後。グループの中はノートの行順
   const epicGroups = useMemo(() => {
@@ -2849,6 +3058,8 @@ const App = () => {
             tasks=${state?.tasks}
             today=${state?.today}
             filtering=${epicFilter === selected.id}
+            context=${epicContextByName.get(selected.id) ?? null}
+            contexts=${state?.contexts}
             actions=${actions}
           />`
           : selectedOrphan

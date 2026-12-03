@@ -2175,3 +2175,41 @@ button.epic-title-name {
 button.epic-title-name:hover {
   text-decoration: underline;
 }
+/* 絞り込み・名前の変更の行。名前の入力に切り替えても高さを変えない */
+.epic-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+}
+.epic-detail-actions input[type='text'] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.epic-detail-actions button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* 以前の名前。無いときも 1 行分の高さを取る */
+.epic-detail-aliases {
+  height: 18px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* エピックの参照リンクは出どころにタスク名が入るので、名前を押し出さないよう幅を抑える */
+.epic-detail .ref-src {
+  flex: 0 1 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* タスクの作業ログのラベルはタスク名（長いものは切る） */
+.epic-detail .tl-item.auto .tl-kind {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -11,6 +11,8 @@ import type { BoardState } from './board.ts';
 import { Board, DONE_HISTORY_MAX_DAYS, isBindable } from './board.ts';
 import { ContextStore, ID_RE, InvalidLogError, LOG_ID_RE, LogFormatError, newLogEntry } from './context.ts';
 import { vaultRoot } from './env.ts';
+import { EpicContextStore, EpicExistsError } from './epic-context.ts';
+import { renameEpicEdits } from './epics.ts';
 import { HistoryService } from './history.ts';
 import { applyLineEdit } from './line-edit.ts';
 import { contextToFollow } from './match.ts';
@@ -21,6 +23,7 @@ import {
   editTagsLine,
   InvalidInputError,
   newTaskLine,
+  normalizeEpic,
   normalizeKey,
   setDueLine,
   setEpicLine,
@@ -62,7 +65,8 @@ const MIME: Record<string, string> = {
 
 const vault = new Vault(CONFIG.vault, CONFIG.backupDir);
 const store = new ContextStore(CONFIG.contextDir);
-const board = new Board(vault, store, basename(vault.root));
+const epicStore = new EpicContextStore(CONFIG.contextDir);
+const board = new Board(vault, store, basename(vault.root), undefined, epicStore);
 const history = new HistoryService(vault);
 /** エピックの進み具合（`/api/epics`）の、状態の version ごとの計算 */
 let epicsCache: { version: number; p: Promise<{ noteDate: string | null; epics: unknown[] }> } | null = null;
@@ -182,6 +186,27 @@ const idGenerator = () => taskIdGenerator({ vault, store });
 const lineEditDeps = () => ({ vault, store, tasks: board.current()?.tasks, nextId: async () => (await idGenerator())() });
 
 /** task: { date, line, original } があれば対象の行（作業ログ・コンテキストの保存で、行に ID を付けるため。任意） */
+/** 入力のエピック名（行の `[epic:: ]` と同じ検証）。空は 400 */
+const epicName = (v: unknown): string => {
+  const name = normalizeEpic(str(v, 'name'));
+  if (!name) throw new HttpError(400, 'エピック名が空です');
+  return name;
+};
+
+/**
+ * 保存先のエピックのコンテキスト。画面が見ていた id があればそれ（名前が変わっていれば 409）、無ければ名前で引き、無ければ作る
+ */
+const epicContextFor = async (name: string, id: unknown) => {
+  if (typeof id === 'string' && id !== '') {
+    if (!ID_RE.test(id)) throw new HttpError(400, 'id が不正です');
+    const c = await epicStore.get(id);
+    if (!c) throw new HttpError(404, 'エピックのコンテキストがありません');
+    if (c.name !== name) throw new ConflictError('エピックの名前が変わっています。再読み込みしてください');
+    return c;
+  }
+  return await epicStore.ensure(name);
+};
+
 const optionalTarget = (v: unknown): LineTarget | null => {
   if (v === undefined || v === null) return null;
   if (typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'task が不正です');
@@ -451,6 +476,60 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       assertPermutation(order, blocks.length);
       return json(await mutate(() => vault.reorderTasks(date, blocks, order as number[])));
     }
+    case '/api/epic/context': {
+      // エピックの背景・目的を保存する。コンテキストが無ければ作る（初めて保存したときに作る）
+      const name = epicName(body.name);
+      const text = str(body.body, 'body');
+      return json(
+        await mutate(async () => {
+          const c = await epicContextFor(name, body.id);
+          await epicStore.update(c.id, { body: text });
+        }),
+      );
+    }
+    case '/api/epic/log': {
+      const name = epicName(body.name);
+      const entry = newLogEntry(str(body.date, 'date'), str(body.text, 'text'));
+      return json(
+        await mutate(async () => {
+          const c = await epicContextFor(name, body.id);
+          await epicStore.addLog(c.id, entry);
+        }),
+      );
+    }
+    case '/api/epic/log/delete': {
+      const id = str(body.id, 'id');
+      if (!ID_RE.test(id)) throw new HttpError(400, 'id が不正です');
+      const logId = str(body.logId, 'logId');
+      if (!LOG_ID_RE.test(logId)) throw new HttpError(400, 'logId が不正です');
+      return json(
+        await mutate(async () => {
+          if (!(await epicStore.removeLog(id, logId))) throw new HttpError(404, '作業ログがありません');
+        }),
+      );
+    }
+    case '/api/epic/rename': {
+      // エピックの名前を変える。表示中のノートの `[epic:: 旧]` の行をすべて `[epic:: 新]` に書き換え（1 回の書き込み・バックアップあり）、
+      // エピックのコンテキストの名前も変えて、旧い名前を以前の名前に残す（過去のノートの旧い名前の行も同じエピックとして数えるため）
+      const from = epicName(body.name);
+      const to = epicName(body.to);
+      const date = str(body.date, 'date');
+      if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
+      if (from === to) throw new HttpError(400, '同じ名前です');
+      return json(
+        await mutate(async () => {
+          if (board.current()?.note?.date !== date) throw new ConflictError('表示中のノートが変わりました。再読み込みしてください');
+          // 先にコンテキストの衝突を確かめる（ノートを書いてからコンテキストの変更に失敗しないように）
+          if (await epicStore.getByName(to)) {
+            throw new EpicExistsError(`「${to}」のエピックにはすでに背景や作業ログがあるため、この名前には変えられません`);
+          }
+          const note = await vault.readNote(date);
+          const edits = renameEpicEdits(note.lines, from, to);
+          if (edits.length) await vault.rewriteTaskLines(date, note.content, edits);
+          await epicStore.rename(from, to);
+        }),
+      );
+    }
     case '/api/context/log': {
       // 本文の検証はコンテキストを作る前に行う（不正な入力で空のコンテキストを作らない）
       const entry = newLogEntry(str(body.date, 'date'), str(body.text, 'text'));
@@ -546,6 +625,7 @@ const toReply = (e: unknown): Reply => {
   if (e instanceof HttpError) return json({ error: e.message }, e.status);
   if (e instanceof ConflictError) return json({ error: e.message, conflict: true }, 409);
   if (e instanceof InvalidInputError || e instanceof InvalidLogError) return json({ error: e.message }, 400);
+  if (e instanceof EpicExistsError) return json({ error: e.message }, 409);
   if (e instanceof LogFormatError) return json({ error: e.message }, 422);
   if (e instanceof NotFoundError) return json({ error: e.message }, 404);
   console.error('[task-board]', e);
