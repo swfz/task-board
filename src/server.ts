@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appendContext, parseAppendInput } from './append.ts';
 import type { BoardState } from './board.ts';
 import { Board, DONE_HISTORY_MAX_DAYS, isBindable } from './board.ts';
 import { ContextStore, ID_RE, InvalidLogError, LOG_ID_RE, LogFormatError, newLogEntry } from './context.ts';
@@ -45,6 +46,7 @@ const CONFIG = {
 const MAX_BODY_BYTES = 1024 * 1024;
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
+const OPENAPI_PATH = fileURLToPath(new URL('../openapi.json', import.meta.url));
 const STATIC: Record<string, string> = {
   '/': 'index.html',
   '/app.js': 'app.js',
@@ -226,6 +228,26 @@ const ensureLineId = async (t: LineTarget | null): Promise<string | null> => {
   return id;
 };
 
+/**
+ * 全文置換の保存の楽観ロック（任意）。expectedUpdated を渡したときは id も必須で、今の updated と違えば 409。
+ * 画面のコンテキストの編集は、編集の元にした版の updated を送る（送らない呼び出しは従来どおり上書き）。
+ * 読んだ時点からほか（スキルの追記など）が書き換えていれば上書きしないために使う
+ */
+const expectedUpdated = (b: Record<string, unknown>): string | null => {
+  const v = b.expectedUpdated;
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string' || !v) throw new HttpError(400, 'expectedUpdated が不正です');
+  if (typeof b.id !== 'string' || !b.id) throw new HttpError(400, 'expectedUpdated は id と一緒に指定してください');
+  return v;
+};
+
+const assertUpdated = (current: { updated: string } | null, expected: string | null): void => {
+  if (expected === null || !current) return;
+  if (current.updated !== expected) {
+    throw new ConflictError('コンテキストが読んだ後に更新されています（ほかからの追記など）。最新を読み直してから保存してください');
+  }
+};
+
 const dueValue = (v: unknown): string | null => {
   if (v === null || v === undefined || v === '') return null;
   const s = str(v, 'due');
@@ -306,6 +328,10 @@ const handleGet = async (url: URL): Promise<Reply> => {
     // 完了の推移。days は 7〜DONE_HISTORY_MAX_DAYS 日（範囲外は丸める）
     const days = Math.min(DONE_HISTORY_MAX_DAYS, Math.max(7, Math.floor(Number(url.searchParams.get('days') ?? 91) || 7)));
     return json(await board.doneHistory(days));
+  }
+  if (url.pathname === '/api/openapi.json') {
+    // API の定義（手書きの OpenAPI 3.1）。スキルなどの外部の呼び出し側が読む
+    return { status: 200, body: await readFile(OPENAPI_PATH), type: 'application/json; charset=utf-8' };
   }
   if (url.pathname === '/api/note') {
     const rel = str(url.searchParams.get('path'), 'path');
@@ -444,10 +470,23 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
     case '/api/context': {
       const text = str(body.body, 'body');
       const target = optionalTarget(body.task);
+      const expected = expectedUpdated(body);
       return json(
         await mutate(async () => {
+          // 楽観ロックは行に ID を付ける前に確かめる（409 なら何も書かない）
+          if (expected !== null) {
+            if (!ID_RE.test(body.id as string)) throw new HttpError(400, 'id が不正です');
+            assertUpdated(await store.get(body.id as string), expected);
+          }
           // 対象の行に ID が無ければ付ける（行が変わっていれば 409 で、コンテキストも書かない）
           const lineId = recordableLineId(target);
+          // コンテキストの無いタスクとして（key で）保存しようとしたが、その行の ID のコンテキストが既にある
+          // （読んだ後に /api/context/append などが作った）。key で別に作ると画面の内容が未紐付けに回るので 409
+          if (typeof body.id !== 'string' || body.id === '') {
+            if (lineId && (await store.list()).some((c) => c.taskId === lineId)) {
+              throw new ConflictError('このタスクのコンテキストが読んだ後に作られています（ほかからの追記など）。最新を読み直してから保存してください');
+            }
+          }
           const newId = await ensureLineId(target);
           const id = await contextFor(body, text, newId ?? lineId ?? undefined);
           const record = !!newId && (await canRecordTaskId(id));
@@ -455,6 +494,18 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
           if (!(await store.update(id, patch))) throw new HttpError(404, 'コンテキストがありません');
         }),
       );
+    }
+    case '/api/context/append': {
+      // 節の追記。入力の検証はキューに入る前に行う（400）。応答は追記の結果だけ（状態は次のポーリングで画面に届く）
+      const input = parseAppendInput(body);
+      const result = await board.run(async () => {
+        // 書く直前の一覧で対象を解決する（画面が見ていた状態ではなく、ファイルを読み直した状態）
+        const state = await board.rebuild();
+        const r = await appendContext({ vault, store, epicStore, state, nextId: async () => (await idGenerator())() }, input);
+        await board.rebuild();
+        return r;
+      });
+      return json({ result });
     }
     case '/api/task/move': {
       const date = str(body.date, 'date');
@@ -480,9 +531,11 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       // エピックの背景・目的を保存する。コンテキストが無ければ作る（初めて保存したときに作る）
       const name = epicName(body.name);
       const text = str(body.body, 'body');
+      const expected = expectedUpdated(body);
       return json(
         await mutate(async () => {
           const c = await epicContextFor(name, body.id);
+          assertUpdated(c, expected);
           await epicStore.update(c.id, { body: text });
         }),
       );
