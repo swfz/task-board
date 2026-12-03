@@ -1012,10 +1012,22 @@ const ContextLinkForm = ({ context, dirty, onSave }) => {
   </form>`;
 };
 
+const KEEP_DRAFT_HINT = '入力中の本文は残しています（必要ならコピーしてください）。もう一度保存すると上書きします';
+
+/** コンテキストの保存の 409 に、入力中の本文を残したことと次の操作を書き足す */
+const withDraftHint = (e) => {
+  if (e.status === 409) e.message = `${e.message} ${KEEP_DRAFT_HINT}`;
+  return e;
+};
+
 /**
- * onSave(body, okText) で保存する（タスクとエピックで保存先が違う）。
+ * onSave(body, okText, origin, hooks) で保存する（タスクとエピックで保存先が違う）。
+ * origin は編集の元にした版 { id, updated, body }。hooks.onSaved / onConflict には保存後・409 で読み直した後の今の版が届く。
  * onDirtyChange: 本文に未保存の変更があるかを親へ知らせる（参照リンクの追加フォームを押せなくするため）
  */
+/** コンテキストの版（保存の元にするもの）。無ければ「コンテキスト無し」の版 */
+const versionOf = (c) => (c ? { id: c.id, updated: c.updated, body: c.body } : { id: null, updated: null, body: '' });
+
 const ContextEditor = ({
   context,
   onSave,
@@ -1031,15 +1043,44 @@ const ContextEditor = ({
   const dirty = draft !== serverBody;
   useEffect(() => onDirtyChange?.(dirty), [dirty]);
   const base = useRef(serverBody);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  // 編集の元にした版（コンテキストの id・updated・本文）。保存時に updated を expectedUpdated として送り、
+  // 編集中に外から本文が書き換えられていれば（スキルの追記など）サーバーが 409 で断る
+  const origin = useRef({ id: context?.id ?? null, updated: context?.updated ?? null, body: serverBody });
+  // 編集中に本文が外から変わった（origin を進めない）
+  const stale = useRef(false);
+  const updated = context?.updated ?? null;
+  // 今の版を元にする（自分の保存が届いた・409 で読み直した）。入力中の本文はそのまま
+  const adopt = useCallback((c) => {
+    const body = c?.body ?? '';
+    origin.current = { id: c?.id ?? null, updated: c?.updated ?? null, body };
+    base.current = body;
+    stale.current = false;
+  }, []);
   // サーバー側の本文が変わったとき、編集していなければ取り込む
   useEffect(() => {
-    if (base.current === serverBody) return;
-    setDraft((d) => (d === base.current ? serverBody : d));
+    const now = { id: context?.id ?? null, updated, body: serverBody };
+    if (base.current === serverBody) {
+      // 本文は同じ（作業ログの追加などで updated だけ進んだ・adopt 済みの版が届いた）
+      if (!stale.current) origin.current = now;
+      return;
+    }
+    if (draftRef.current === serverBody || draftRef.current === base.current) {
+      // 手元と同じ内容が届いた、または編集していない（取り込む）
+      if (draftRef.current !== serverBody) setDraft(serverBody);
+      origin.current = now;
+      stale.current = false;
+    } else {
+      stale.current = true;
+    }
     base.current = serverBody;
-  }, [serverBody]);
+  }, [serverBody, updated]);
+  // 失敗しても入力中の本文は消さない（コピーできるように）。409 のときは onConflict で今の版を元にするので、
+  // 案内を見た後にもう一度保存すると上書きになる。409 以外の失敗では元の版のまま（外からの追記を案内なしに上書きしない）
   const save = async () => {
     setSaveState('saving');
-    const ok = await onSave(draft);
+    const ok = await onSave(draft, null, origin.current, { onSaved: adopt, onConflict: adopt });
     setSaveState(ok ? 'saved' : 'error');
   };
   const label = saveState === 'saving'
@@ -1271,7 +1312,10 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
   const { history, error: historyError } = useHistory(task.key, historyId, task.raw, task.children.join('\n'), note.date);
   const addLog = useCallback((date, text) => actions.addLog(task, context, date, text), [task, context]);
   const removeLog = useCallback((entry) => actions.removeLog(context, entry), [context]);
-  const saveContext = useCallback((b, okText) => actions.saveContext(task, context, b, okText), [task, context]);
+  const saveContext = useCallback(
+    (b, okText, origin, hooks) => actions.saveContext(task, context, b, okText, origin, hooks),
+    [task, context],
+  );
   const lineMeta = `${note.date} の ${task.line + 1} 行目${task.taskId ? ` / ID ${task.taskId}` : ''}${
     task.blockId ? ` / ^${task.blockId}` : ''
   }${task.duplicateId ? '（同じ ID の行が複数あります）' : ''}`;
@@ -1564,7 +1608,10 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, con
     () => sources.flatMap((s) => (s.context?.log ?? []).map((entry) => ({ task: wikiText(stripTags(s.body)), entry }))),
     [sources],
   );
-  const saveContext = useCallback((body, okText) => actions.saveEpicContext(name, context, body, okText), [name, context]);
+  const saveContext = useCallback(
+    (body, okText, origin, hooks) => actions.saveEpicContext(name, context, body, okText, origin, hooks),
+    [name, context],
+  );
   const addLog = useCallback((date, text) => actions.addEpicLog(name, context, date, text), [name, context]);
   const removeLog = useCallback((entry) => actions.removeEpicLog(context, entry), [context]);
   // 進み具合が無いときの理由。取れなかった（エラー）／取れたがこのエピックが無い（最後のタスクを消した・エピックを外した）／まだ届いていない
@@ -2270,6 +2317,43 @@ const App = () => {
         setBusy(false);
       }
     };
+    // 楽観ロック付きのコンテキストの本文の保存（タスク・エピック共通）。send(from) で送り、find(state) で今の版を引く。
+    // 409 のときは状態を読み直し、本文が元にした版と同じ（作業ログの追加などで updated だけ進んだ）なら今の版で 1 回だけ送り直す。
+    // 本文が変わっていれば 409 の案内を出し、読み直した状態を入れて hooks.onConflict に今の版を渡す。
+    // 409 以外の失敗（入力の誤り・通信エラーなど）では版を渡さない（元の版のまま）
+    const saveLocked = async (send, from, find, okText, hooks) => {
+      let conflict = null;
+      const next = await run(
+        async () => {
+          try {
+            return await send(from);
+          } catch (e) {
+            if (e.status !== 409) throw e;
+            const fresh = await api.state(-1);
+            const now = find(fresh);
+            conflict = { fresh, now };
+            if (now && now.body === from.body) {
+              try {
+                const retried = await send({ ...versionOf(now), retry: true });
+                conflict = null;
+                return retried;
+              } catch (e2) {
+                if (e2.status !== 409) conflict = null;
+                throw withDraftHint(e2);
+              }
+            }
+            throw withDraftHint(e);
+          }
+        },
+        okText,
+        (n) => hooks?.onSaved?.(find(n)),
+      );
+      if (!next && conflict) {
+        hooks?.onConflict?.(conflict.now);
+        apply(conflict.fresh);
+      }
+      return !!next;
+    };
     // 行の書き込み（完了・期限・タグ）は 1 件ずつ。書き込み中に古い行の全文で次を送ると 409 になるので受け付けない
     const idle = () => {
       if (writing === 0) return true;
@@ -2553,17 +2637,23 @@ const App = () => {
         const next = await run(() => api.post('/api/task/add', { date: stateRef.current.note.date, body, due }), '追加しました');
         return !!next;
       },
-      // 対象の行に ID が無ければ、サーバーが保存と同時に付ける（task は行の特定用）
-      saveContext: async (task, context, body, okText = null) => {
-        const next = await run(
-          () =>
-            api.post(
-              '/api/context',
-              context ? { id: context.id, body, task: target(task) } : { key: task.key, body, task: target(task) },
-            ),
-          okText,
-        );
-        return !!next;
+      // 対象の行に ID が無ければ、サーバーが保存と同時に付ける（task は行の特定用）。
+      // origin（編集の元にした版）の updated を expectedUpdated で送り、読んだ後に書き換えられていれば 409 にする。
+      // 編集を始めたときにコンテキストが無かったら key で送る（その後にほかから作られていればサーバーが 409 にする）
+      saveContext: (task, context, body, okText = null, origin = null, hooks = null) => {
+        const find = (s) => {
+          const t = (task.taskId && s.tasks?.find((x) => x.taskId === task.taskId)) || s.tasks?.find((x) => x.key === task.key);
+          return t?.contextId ? s.contexts?.[t.contextId] ?? null : null;
+        };
+        // 送り直し（retry）では行を指定しない（読んだ後に行へ ID が付いていると、古い行の全文で 409 になる）
+        const send = (f) =>
+          api.post(
+            '/api/context',
+            f.id
+              ? { id: f.id, body, expectedUpdated: f.updated, ...(f.retry ? {} : { task: target(task) }) }
+              : { key: task.key, body, task: target(task) },
+          );
+        return saveLocked(send, origin ?? versionOf(context), find, okText, hooks);
       },
       assignIds: async () => {
         const s = stateRef.current;
@@ -2632,9 +2722,15 @@ const App = () => {
         return !!next;
       },
       // エピックの背景・目的。コンテキストがまだ無ければサーバーが作る（id はほかの名前のものを上書きしないための確認）
-      saveEpicContext: async (name, context, body, okText = null) => {
-        const next = await run(() => api.post('/api/epic/context', { name, id: context?.id ?? '', body }), okText);
-        return !!next;
+      // origin（編集の元にした版）の updated を expectedUpdated で送る。編集を始めたときにコンテキストが無かったときは、
+      // サーバーが名前で引いて上書きするので、送る前に読み直してほかから作られていないか確かめる（作られていれば 409 として扱う）
+      saveEpicContext: (name, context, body, okText = null, origin = null, hooks = null) => {
+        const find = (s) => s.epicContexts?.find((x) => x.name === name) ?? null;
+        const send = async (f) => {
+          if (!f.id && find(await api.state(-1))) throw new ApiError(409, 'エピックの背景・目的が読んだ後に作られています。');
+          return await api.post('/api/epic/context', f.id ? { name, id: f.id, body, expectedUpdated: f.updated } : { name, id: '', body });
+        };
+        return saveLocked(send, origin ?? versionOf(context), find, okText, hooks);
       },
       addEpicLog: async (name, context, date, text) => {
         const next = await run(
