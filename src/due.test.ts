@@ -84,6 +84,11 @@ test('matchesAnyDueFilter / toggleDueFilter: 複数の区分はどれかに入�
   assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), ['today', 'tomorrow'], TODAY)), ['2026-12-02', '2026-12-03']);
   assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), ['overdue', 'today'], TODAY)), ['2026-11-30', '2026-12-02']);
   assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), [], TODAY)), []);
+  assert.deepEqual(
+    [...days, null].filter((d) => matchesAnyDueFilter(t(d), ['today', 'none'], TODAY)),
+    ['2026-12-02', null],
+  );
+  assert.deepEqual(toggleDueFilter(['overdue'], 'none'), ['overdue', 'none']);
   assert.deepEqual(toggleDueFilter([], 'tomorrow'), ['tomorrow']);
   assert.deepEqual(toggleDueFilter(['tomorrow'], 'today'), ['today', 'tomorrow']);
   assert.deepEqual(toggleDueFilter(['today', 'tomorrow'], 'today'), ['tomorrow']);
@@ -109,7 +114,7 @@ test('daysBetween / relativeDays', () => {
   assert.equal(relativeDays(2), 'あと2日');
 });
 
-test('dueSummary: 超過・今日・明日・7 日以内（今日・明日を含む）を数え、完了・取り消し・期限なしは数えない', () => {
+test('dueSummary: 超過・今日・明日・7 日以内（今日・明日を含む）・期限なしを数え、完了・取り消しは数えない', () => {
   // group はサーバーの dueGroup（src/todo.ts）で付ける
   const t = (due: string | null, status = ' ') => ({ due, group: dueGroup(due, TODAY), status, checked: status === 'x' || status === 'X' });
   assert.deepEqual(
@@ -124,14 +129,15 @@ test('dueSummary: 超過・今日・明日・7 日以内（今日・明日を含
         t('2026-12-10'),
         t('2026-11-01', '-'),
         t(null),
+        t(null, 'x'),
         t('来週'),
       ],
       TODAY,
     ),
-    { overdue: 2, today: 1, tomorrow: 1, week: 3 },
+    { overdue: 2, today: 1, tomorrow: 1, week: 3, none: 2 },
   );
   // 実在しない日付も、行の色と同じくサーバーの group で数える
-  assert.deepEqual(dueSummary([t('2026-02-31')], TODAY), { overdue: 1, today: 0, tomorrow: 0, week: 0 });
-  assert.deepEqual(dueSummary([], TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0 });
-  assert.deepEqual(dueSummary(null, TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0 });
+  assert.deepEqual(dueSummary([t('2026-02-31')], TODAY), { overdue: 1, today: 0, tomorrow: 0, week: 0, none: 0 });
+  assert.deepEqual(dueSummary([], TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0, none: 0 });
+  assert.deepEqual(dueSummary(null, TODAY), { overdue: 0, today: 0, tomorrow: 0, week: 0, none: 0 });
 });

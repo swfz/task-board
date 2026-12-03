@@ -47,7 +47,7 @@ export const isNearDue = (due, today) => {
   return n === 0 || n === 1;
 };
 
-export const DUE_FILTERS = ['overdue', 'today', 'tomorrow', 'week'];
+export const DUE_FILTERS = ['overdue', 'today', 'tomorrow', 'week', 'none'];
 
 /** タスクが件数の区分（DUE_FILTERS のどれか）に入るか。件数のクリックでの絞り込みと dueSummary で同じ判定を使う */
 export const matchesDueFilter = (t, filter, today) => {
@@ -61,6 +61,9 @@ export const matchesDueFilter = (t, filter, today) => {
       return t.group === 'week' && daysBetween(today, t.due) === 0;
     case 'tomorrow':
       return t.group === 'week' && daysBetween(today, t.due) === 1;
+    case 'none':
+      // 期限が無い（YYYY-MM-DD の形でない期限も含む。期限別の「期限なし」と同じ区分）
+      return t.group === 'none';
     default:
       return false;
   }
@@ -78,10 +81,11 @@ export const toggleDueFilter = (filters, f) => DUE_FILTERS.filter((x) => (x === 
  * - today: 期限が今日のもの
  * - tomorrow: 期限が明日のもの
  * - week: 期限が今日〜7 日後のもの（今日を含む）
+ * - none: 期限が無いもの（期限別の「期限なし」と同じ）
  * 超過と 7 日以内は、サーバーが付けた group（dueGroup。期限別の「期限切れ」「今週」・行の色と同じ）で数え、区切りを二重に持たない
  */
 export const dueSummary = (tasks, today) => {
-  const s = { overdue: 0, today: 0, tomorrow: 0, week: 0 };
+  const s = { overdue: 0, today: 0, tomorrow: 0, week: 0, none: 0 };
   for (const t of tasks ?? []) for (const f of DUE_FILTERS) if (matchesDueFilter(t, f, today)) s[f]++;
   return s;
 };

@@ -14,8 +14,9 @@ export interface DueSummary {
   today: number;
   tomorrow: number;
   week: number;
+  none: number;
 }
-export type DueFilter = 'overdue' | 'today' | 'tomorrow' | 'week';
+export type DueFilter = 'overdue' | 'today' | 'tomorrow' | 'week' | 'none';
 export declare const DUE_FILTERS: DueFilter[];
 export declare const matchesDueFilter: (
   t: { due: string | null; group: string; checked: boolean; status: string },

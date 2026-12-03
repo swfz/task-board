@@ -621,6 +621,7 @@ const SUMMARY_ITEMS = [
   { key: 'today', label: '今日', cls: 'near', title: '期限が今日の未完了のタスク' },
   { key: 'tomorrow', label: '明日', cls: 'near', title: '期限が明日の未完了のタスク' },
   { key: 'week', label: '7日以内', cls: 'soon', title: '期限が今日〜7 日後の未完了のタスク（今日・明日の分を含む。期限別の「今週」と同じ）' },
+  { key: 'none', label: '期限なし', cls: 'plain', title: '期限の無い未完了のタスク（期限別の「期限なし」と同じ）' },
 ];
 /**
  * 完了の実績。今日と直近 7 日の完了の件数と、直近 14 日の日ごとの件数の小さな棒グラフ（右端が今日）。
@@ -1657,7 +1658,7 @@ const App = () => {
   // actions から今の選択と表示順を読むための ref（actions は 1 度だけ作るので、render の値を直接は読めない）
   const selRef = useRef({ picked: [], visible: [], primaryId: null });
   const [query, setQuery] = useState('');
-  // 一覧の上の件数を押して選んだ期限の区分（'overdue' / 'today' / 'tomorrow' / 'week' の配列。複数選ぶとどれかに入るものを出す）。
+  // 一覧の上の件数を押して選んだ期限の区分（'overdue' / 'today' / 'tomorrow' / 'week' / 'none' の配列。複数選ぶとどれかに入るものを出す）。
   // 空なら絞り込まない。検索と同時に効く
   const [dueFilter, setDueFilter] = useState([]);
   const toggleDueFilterKey = useCallback((k) => setDueFilter((prev) => toggleDueFilter(prev, k)), []);
