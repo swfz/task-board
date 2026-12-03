@@ -2,7 +2,8 @@
 // 照合: タスクに ID（`[id:: ]`）があれば、各ノートで同じ ID のブロックを探す。ID が見つからないノートでは、
 // その時点までに見えていた本文のキー（直近に見つかったブロックのキー）で本文の一致に切り替える。
 // ID の無いタスクは本文の正規化キーの一致だけで追う（文言を直した日より前は追えない）。
-// 計算は詳細ペインでタスクを選んだときだけ行い、ポーリングや一覧の再構築からは呼ばない。
+// 計算は詳細ペインでタスクを選んだとき（get）と、一覧の追加日を取るとき（addedDates。状態の version が進んだときだけ）に行い、
+// ポーリングや一覧の再構築からは呼ばない。
 
 import type { NoteFile, Vault } from './vault.ts';
 import type { TodoBlock } from './todo.ts';
@@ -230,6 +231,54 @@ export class HistoryService {
       if ((await this.vault.noteMtime(d.date)) !== d.mtime) return false;
     }
     return true;
+  }
+
+  /**
+   * 一覧の各行の追加日（行の id → 追加日）。get と同じ遡り方（ID → 見えていた本文のキー、Todo の無いノートは連続の件数に数えない、
+   * maxMisses・maxNotes）で、全行を 1 回の遡りでまとめて求める。ノートは 1 件ずつ 1 回だけ読む（行ごとに遡り直さない）。
+   * 全行が止まったら読むのをやめる。見つからなければ addedDate は null
+   */
+  async addedDates(
+    tasks: { id: string; key: string; taskId: string | null }[],
+    noteDate: string,
+  ): Promise<Record<string, { addedDate: string | null; truncated: boolean }>> {
+    const dates = await this.candidates(noteDate);
+    const st = tasks.map((t) => ({
+      t,
+      keys: [t.key],
+      misses: 0,
+      read: 0,
+      oldest: null as string | null,
+      truncated: false,
+      done: false,
+    }));
+    for (const date of dates) {
+      const live = st.filter((s) => !s.done);
+      if (live.length === 0) break;
+      const index = this.index(await this.vault.readNote(date));
+      const noTodo = index.byKey.size === 0;
+      for (const s of live) {
+        if (s.read >= this.maxNotes) {
+          s.truncated = true;
+          s.done = true;
+          continue;
+        }
+        s.read++;
+        if (noTodo) continue;
+        const b = findBlock(index, s.t.taskId, s.keys);
+        if (b) {
+          s.misses = 0;
+          s.oldest = date;
+          const k = parseTask(b.raw).key;
+          if (s.keys[s.keys.length - 1] !== k) s.keys.push(k);
+        } else if (++s.misses >= this.maxMisses) {
+          s.done = true;
+        }
+      }
+    }
+    const out: Record<string, { addedDate: string | null; truncated: boolean }> = {};
+    for (const s of st) out[s.t.id] = { addedDate: s.oldest, truncated: s.truncated };
+    return out;
   }
 
   /** taskId があれば ID で遡り、ID が見つからないノートでは本文の一致に切り替える。無ければ key の一致だけ */

@@ -655,6 +655,21 @@ details.group[open] > summary .group-title > span:first-child::before {
   text-align: left;
   font-weight: 600;
 }
+/* 追加から何日か。期限の列の左に固定幅で置く（届く前は空で、幅は同じ）。14 日以上前のものは少し明るくする */
+.row .age {
+  flex: 0 0 48px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  opacity: 0.8;
+}
+.row .age.old {
+  color: var(--text);
+  opacity: 1;
+}
 /* 一覧が狭いとき（最小幅 360px・縦長のスマホ幅など）は日付の列を省き、残り日数の列だけにする（完全な日付は title に出る）。
    完了したタスク・日付として読めない期限は残り日数が無いので、日付をそのまま出す（収まらなければ省略） */
 @container task-list (max-width: 479px) {
@@ -667,6 +682,10 @@ details.group[open] > summary .group-title > span:first-child::before {
   }
   .row .due-rel {
     margin-left: 0;
+  }
+  /* 狭い一覧では追加からの日数を省く（詳細の「追加日」で見られる） */
+  .row .age {
+    display: none;
   }
   .row .due:not(.has-rel) .due-date {
     text-align: left;

@@ -136,6 +136,11 @@ const api = {
     if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
     return (await res.json()).content;
   },
+  async added() {
+    const res = await fetch('/api/task/added', { cache: 'no-store' });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return res.json();
+  },
   async done(days) {
     const res = await fetch(`/api/done?days=${days}`, { cache: 'no-store' });
     if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
@@ -478,8 +483,24 @@ const DueCell = ({ task, today, actions }) => {
   </span>`;
 };
 
+/**
+ * 追加から何日か（一覧の期限の左の列）。追加日は過去のデイリーノートを遡って最初に現れた日（詳細の「追加日」と同じ）。
+ * 届く前・見つからないとき・完了したタスクも同じ幅の枠を取り、空にする
+ */
+const AgeCell = ({ added, truncated, today }) => {
+  const n = added ? daysBetween(added, today) : NaN;
+  const ok = Number.isFinite(n) && n >= 0;
+  const text = !ok ? '' : n === 0 ? '今日' : `${truncated ? '>' : ''}${n}日前`;
+  const title = ok
+    ? `追加日 ${truncated ? '〜' : ''}${added}（${n === 0 ? '今日' : `${n} 日前`}）${truncated ? '\n遡る上限で打ち切ったので、これより前から有る可能性があります' : ''}`
+    : '';
+  return html`<span class=${`age${ok && n >= AGE_OLD_DAYS ? ' old' : ''}`} data-age title=${title}>${text}</span>`;
+};
+/** これ以上前に追加されたタスクは、経過日数を少し目立たせる（長く残っているものに気付けるように） */
+const AGE_OLD_DAYS = 14;
+
 class TaskRow extends Pure {
-  render({ task, today, selected, hasContext, actions, movable = false, dragging = false, tagOpen = false }) {
+  render({ task, today, selected, hasContext, actions, movable = false, dragging = false, tagOpen = false, added = null, addedTruncated = false }) {
     const unresolved = task.links.some((l) => !l.path);
     const linkClass = task.links.length === 0 ? 'off' : unresolved ? 'unresolved' : 'link';
     return html`<div
@@ -535,6 +556,7 @@ class TaskRow extends Pure {
         >＋</button>
         ${tagOpen ? html`<${TagPopover} task=${task} actions=${actions} />` : null}
       </span>
+      <${AgeCell} added=${task.checked ? null : added} truncated=${addedTruncated} today=${today} />
       <${DueCell} task=${task} today=${today} actions=${actions} />
       <span class="row-del-wrap">
         <button
@@ -570,7 +592,7 @@ class OrphanRow extends Pure {
   }
 }
 
-const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions }) =>
+const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions, added }) =>
   html`<section data-group=${cls}>
     <div class=${`group-title ${cls}`}><span>${title}</span><span>${tasks.length}</span></div>
     ${tasks.length === 0
@@ -584,6 +606,8 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions }) =>
           hasContext=${!!(t.contextId && state.contexts[t.contextId])}
           actions=${actions}
           tagOpen=${tagOpenFor(t, tagLine)}
+          added=${added?.[t.id]?.addedDate ?? null}
+          addedTruncated=${!!added?.[t.id]?.truncated}
         />`
       )}
   </section>`;
@@ -1665,6 +1689,21 @@ const App = () => {
   const stateRef = useRef(null);
   const noticeTimer = useRef(0);
   stateRef.current = state;
+  // 各行の追加日（行の id → { addedDate, truncated }）。過去のノートを遡るので、状態の version が進んだときだけ取り直す。
+  // 届くまでは前の値のまま（列の幅は固定なので、届いても行は動かない）。内容が同じなら前の参照を残す
+  const [added, setAdded] = useState(null);
+  const version = state?.version;
+  useEffect(() => {
+    if (version === undefined) return;
+    let alive = true;
+    api.added().then(
+      (r) => alive && setAdded((prev) => (prev && sameJson(prev, r.added) ? prev : r.added)),
+      () => {}, // 追加日は補助の表示なので、取れなければ空のまま（詳細ペインの追加日で見られる）
+    );
+    return () => {
+      alive = false;
+    };
+  }, [version]);
 
   const apply = useCallback((next) => {
     if (next.unchanged) return;
@@ -2302,6 +2341,8 @@ const App = () => {
                     movable=${movable}
                     dragging=${draggingSet.has(t.id)}
                     tagOpen=${tagOpenFor(t, tagLine)}
+                    added=${added?.[t.id]?.addedDate ?? null}
+                    addedTruncated=${!!added?.[t.id]?.truncated}
                   />`
                 )}
             </section>`
@@ -2316,6 +2357,7 @@ const App = () => {
             pickedSet=${pickedSet}
             tagLine=${tagLine}
             actions=${actions}
+            added=${added}
           />`
         )}
         ${view !== 'due' ? null : html`<details class="group" data-group="done">
@@ -2329,6 +2371,8 @@ const App = () => {
               hasContext=${!!(t.contextId && state.contexts[t.contextId])}
               actions=${actions}
               tagOpen=${tagOpenFor(t, tagLine)}
+              added=${added?.[t.id]?.addedDate ?? null}
+              addedTruncated=${!!added?.[t.id]?.truncated}
             />`
           )}
         </details>`}
