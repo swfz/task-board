@@ -980,6 +980,42 @@ body.row-resizing * {
   color: var(--muted);
   font-size: 11px;
 }
+/* 表示名の編集ボタン。直せない行にも同じ幅の置き場を取り、出どころの位置を揃える */
+.ref-edit,
+.ref-edit-none {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+}
+.ref-edit {
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+/* 表示名の編集。行の高さ（26px）は変えない */
+.ref-rename {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+}
+.ref-rename input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  box-sizing: border-box;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.ref-rename button {
+  flex: 0 0 auto;
+  height: 22px;
+  padding-top: 0;
+  padding-bottom: 0;
+  white-space: nowrap;
+}
 /* サービスのアイコン（16px の SVG。色は link-icons.js の color）。枠は常に 18px 取り、名前の位置を揃える */
 .ref-icon {
   flex: 0 0 18px;
