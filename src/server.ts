@@ -19,6 +19,7 @@ import { findSessionCwd, InvalidSessionError, SessionFormatError, sessionIdOf } 
 import { HistoryService } from './history.ts';
 import { applyLineEdit } from './line-edit.ts';
 import { contextToFollow } from './match.ts';
+import { taskDetail, taskIdParam } from './task-detail.ts';
 import { taskIdGenerator } from './taskid.ts';
 import {
   DATE_RE,
@@ -302,6 +303,12 @@ const handleGet = async (url: URL): Promise<Reply> => {
     // v=-1（初回・409 後の再読み込み）はファイルを読み直してから返す
     const s = v === -1 || !board.current() ? await board.refresh() : board.current()!;
     return v === s.version ? json({ version: s.version, unchanged: true }) : json(s);
+  }
+  if (url.pathname === '/api/task') {
+    // タスク 1 件の内容（ID で引く）。表示中のノートに無ければ過去のノートを遡る
+    const id = taskIdParam(url.searchParams.get('id'));
+    const s = board.current() ?? (await board.refresh());
+    return json(await taskDetail({ state: s, history, vault, store, epicStore }, id));
   }
   if (url.pathname === '/api/task/history') {
     const key = str(url.searchParams.get('key'), 'key');

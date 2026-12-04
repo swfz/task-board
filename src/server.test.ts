@@ -171,3 +171,19 @@ test('server: /api/context/session は cwd をトランスクリプトから補�
   assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: sid })).status, 422);
   assert.match(await readText(path), /^sessions: 壊れた$/m);
 });
+
+test('server: /api/task は ID の形を確かめ、見つからなければ 404', async () => {
+  assert.equal((await fetch(`${BASE}/api/task?id=../x`)).status, 400);
+  assert.equal((await fetch(`${BASE}/api/task`)).status, 400);
+  assert.equal((await fetch(`${BASE}/api/task?id=zzzzzz`)).status, 404);
+  // ID の付いた行を作って引く
+  const s = await state();
+  const row = s.tasks.find((t: { body: string }) => t.body.startsWith('週次レビュー'));
+  const r = await post('/api/context/append', { target: { date: s.note.date, line: row.line, original: row.raw }, title: '背景', body: '- 調べた https://example.com/w', date: '2026-12-04' });
+  const res = await fetch(`${BASE}/api/task?id=${r.json.result.taskId}`);
+  assert.equal(res.status, 200);
+  const d = (await res.json()) as Record<string, any>;
+  assert.equal(d.found, 'current');
+  assert.equal(d.context.id, r.json.result.contextId);
+  assert.ok(d.refLinks.some((l: { url: string }) => l.url === 'https://example.com/w'));
+});

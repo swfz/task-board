@@ -440,6 +440,18 @@ retrospective スキルが出したアクションアイテムは、先頭の行
     - 高さ: 追加フォームは 30px、一覧の行と「なし」は 26px の固定。0 件と 1 件、フォームの有効と無効で、下の見出し・作業ログの位置は動かない（2 件目からは 1 行ずつ伸びる）
 - ID の取り出しと表示の整形は `public/session.js`（単体テストは `src/session-ref.test.ts`）。保存と cwd の補完は `src/sessions.ts`、紐づけの本体は `src/append.ts` の `attachSession`
 
+### タスクを ID で引く（`GET /api/task?id=`）
+
+Claude Code に「task-board の `<ID>` をやりたい」と伝えて取りかかるための API（task-pickup スキルが使う）。タスク詳細の行の位置の横にある「ID をコピー」でタスク ID（`[id:: ]` の値）だけをクリップボードに入れ（通知「タスク ID をコピーしました」）、それを Claude Code に渡す。
+
+- 返すもの: `found`・`noteDate`・`date`、`task`（本文・状態・期限・エピック・タグ・サブ項目・リンク先ノートのパス）、`context`（本文・作業ログ・`sessions`。無ければ null）、`epicContext`（エピックの背景・目的。無ければ null）、`refLinks`（画面の「参照リンク」と同じ `collectLinks` の集め方）
+- 表示中のノートに同じ ID の行が 1 つあれば `found: "current"`。表示中のノートで同じ ID が複数の行にあれば 409
+- 表示中のノートに無ければ、それより前のノートを新しい順に（最大 400 件、`HistoryService.findById`）読み、同じ ID の行が最初に見つかったノートの内容を `found: "past"` と `date`（最後に見つかった日）で返す。どこで消えたか分からないので、見つからないノートが続いても止めない。どこにも無ければ 404
+    - コンテキストは、表示中のノートに無いときも `taskId` が同じもの（`deleted` 以外）を読む
+- `id` は採番と同じ形（`abcdefghjkmnpqrstuvwxyz23456789` の 6 文字）だけ受け付ける（違えば 400）
+- 「ID をコピー」は ID の無い行には出さない（ID は一覧の「ID を振る」で付ける）。行の位置の行は高さ 22px の固定で、ボタンの有無で下の要素は動かない
+- 処理は `src/task-detail.ts`（`taskDetail`）。単体テストは `src/task-detail.test.ts`
+
 ### 全文置換の楽観ロック（`expectedUpdated`）
 
 `POST /api/context` と `POST /api/epic/context` は任意で `expectedUpdated`（読んだときのコンテキストの `updated`）を受け取る。今の `updated` と違えば 409 で書かない（読んだ後にほかから書き換えられた本文を上書きしない）。`id` と一緒に指定する（無ければ 400）。送らなければ従来どおり上書きする。
@@ -672,6 +684,7 @@ log: [{"id":"...","date":"2026-12-03","text":"キックオフ","created":"..."}]
 | `src/match.ts` | コンテキストとタスクの照合（ID → 本文の順）、bigram の類似度 |
 | `src/board.ts` | 画面に出す状態の組み立て。内容が変わったときだけ version を進める |
 | `src/append.ts` | コンテキストへの節の追記（`POST /api/context/append`）。入力の検証・対象の解決・冪等な追記と作業ログ。セッションの紐づけ（`POST /api/context/session`） |
+| `src/task-detail.ts` | タスク 1 件の内容を ID で引く（`GET /api/task`）。表示中のノートに無ければ過去のノートを遡る |
 | `src/sessions.ts` | Claude Code のセッション（frontmatter の `sessions`）の読み書き・冪等な追加・トランスクリプトからの cwd の補完 |
 | `openapi.json` | API の定義（OpenAPI 3.1。`GET /api/openapi.json` で返す） |
 | `src/*.test.ts` | 単体テスト（`node --test`）。`src/server.test.ts` はサーバーを別プロセスで起動して HTTP の層を確かめる |

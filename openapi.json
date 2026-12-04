@@ -28,6 +28,72 @@
         }
       }
     },
+    "/api/task": {
+      "get": {
+        "summary": "タスク 1 件の内容を ID で引く（本文・状態・期限・エピック・タグ・サブ項目・リンク先ノート・コンテキスト・エピックの背景・参照リンク）",
+        "description": "Claude Code のスキル（task-pickup）などが、タスク ID だけからタスクを読むための API。\n\n- 表示中のノートに同じ ID の行が 1 つあれば found: current\n- 表示中のノートに無ければ、それより前のノートを新しい順に（最大 400 件）読み、同じ ID の行が最初に見つかったノートの内容を found: past と date で返す（完了して繰り越されなかったタスクなど）\n- どちらにも無ければ 404。表示中のノートで同じ ID が複数の行にあれば 409\n- context はタスクのコンテキスト（無ければ null）。sessions は紐づけた Claude Code のセッション。表示中のノートに無いときは、ID を記録したコンテキストを読む\n- epicContext はタスクのエピックの背景・目的（エピックが無い・コンテキストが無ければ null）\n- refLinks は画面の「参照リンク」と同じ集め方（サブ項目 → Todo → コンテキスト → 作業ログ。同じ URL は 1 つにまとめる）",
+        "parameters": [
+          { "name": "id", "in": "query", "required": true, "schema": { "type": "string", "pattern": "^[abcdefghjkmnpqrstuvwxyz23456789]{6}$" }, "description": "行の ID（[id:: ] の値。tasks[].taskId）" }
+        ],
+        "responses": {
+          "200": {
+            "description": "タスクの内容",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["found", "noteDate", "date", "task", "context", "epicContext", "refLinks"],
+                  "properties": {
+                    "found": { "enum": ["current", "past"] },
+                    "noteDate": { "type": "string", "format": "date", "description": "表示中のノートの日付" },
+                    "date": { "type": "string", "format": "date", "description": "行が書かれていたノートの日付（past なら最後に見つかったノート）" },
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": { "type": "string" },
+                        "line": { "type": "integer", "description": "date のノートでの行番号（0 始まり）" },
+                        "raw": { "type": "string" },
+                        "body": { "type": "string" },
+                        "status": { "type": "string" },
+                        "checked": { "type": "boolean" },
+                        "due": { "type": ["string", "null"] },
+                        "epic": { "type": ["string", "null"] },
+                        "tags": { "type": "array", "items": { "type": "string" } },
+                        "children": { "type": "array", "items": { "type": "string" }, "description": "サブ項目（先頭の - と前後の空白を除く）" },
+                        "links": { "type": "array", "items": { "type": "object", "properties": { "target": { "type": "string" }, "path": { "type": ["string", "null"], "description": "Vault の中のパス。解決できなければ null" } } } }
+                      }
+                    },
+                    "context": {
+                      "type": ["object", "null"],
+                      "properties": {
+                        "id": { "type": "string" },
+                        "status": { "enum": ["active", "done", "orphan", "deleted"] },
+                        "updated": { "type": "string" },
+                        "body": { "type": "string" },
+                        "log": { "type": "array", "items": { "$ref": "#/components/schemas/WorkLogEntry" } },
+                        "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/ClaudeSession" } },
+                        "sessionsBroken": { "type": "boolean" }
+                      }
+                    },
+                    "epicContext": {
+                      "type": ["object", "null"],
+                      "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "updated": { "type": "string" }, "body": { "type": "string", "description": "背景・目的" } }
+                    },
+                    "refLinks": {
+                      "type": "array",
+                      "items": { "type": "object", "properties": { "url": { "type": "string" }, "name": { "type": "string" }, "sources": { "type": "array", "items": { "type": "string" } } } }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/task/history": {
       "get": {
         "summary": "タスクの作業の時系列",
