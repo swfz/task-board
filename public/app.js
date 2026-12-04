@@ -1462,7 +1462,12 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
     </div>
     <div class="info-row">
       <${AddedDate} history=${history} error=${historyError} today=${today} />
-      <div class="meta" data-line-meta title=${lineMeta}>${lineMeta}</div>
+      <div class="meta line-meta" data-line-meta>
+        <span class="line-meta-text" title=${lineMeta}>${lineMeta}</span>
+        ${task.taskId
+          ? html`<button type="button" class="line-meta-copy" data-copy-task-id title="タスク ID をクリップボードにコピー（Claude Code で「task-board の ${task.taskId} をやりたい」と伝えると読み込める）" onClick=${() => actions.copyTaskId(task.taskId)}>ID をコピー</button>`
+          : null}
+      </div>
     </div>
     <div class="tag-due">
       <div class="tag-row" data-tag-row>
@@ -2877,6 +2882,15 @@ const App = () => {
           'セッションの紐づけを外しました',
         );
         return !!next;
+      },
+      // タスク ID だけをクリップボードに入れる（Claude Code の task-pickup スキルに渡す）
+      copyTaskId: async (taskId) => {
+        try {
+          await navigator.clipboard.writeText(taskId);
+          show('ok', 'タスク ID をコピーしました', 2500);
+        } catch {
+          show('error', 'クリップボードにコピーできませんでした');
+        }
       },
       // セッション ID だけをクリップボードに入れる（`claude --resume` に貼る）
       copySession: async (session) => {

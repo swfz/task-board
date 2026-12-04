@@ -1282,6 +1282,29 @@ select {
   border-color: var(--accent);
 }
 
+/* 詳細ペイン: 行の位置と ID。「ID をコピー」は ID のある行だけに出すので、行の高さを固定して ID の有無で下を動かさない */
+.line-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+  min-width: 0;
+}
+.line-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.line-meta-copy {
+  flex: 0 0 auto;
+  height: 20px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 /* 詳細ペイン: 追加日・作業ログの入力は高さ固定の 1 行 */
 .added-date {
   display: flex;

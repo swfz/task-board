@@ -281,6 +281,19 @@ export class HistoryService {
     return out;
   }
 
+  /**
+   * 表示中のノートより前のノートを新しい順に読み、同じ ID の行（先頭のブロック）を探す。最初に見つかったもの（最も新しい）を返す。
+   * どこで消えたか分からないので、見つからないノートが続いても止めない（読むのは maxNotes 件まで）。無ければ null
+   */
+  async findById(taskId: string, noteDate: string): Promise<{ date: string; block: TodoBlock } | null> {
+    const dates = (await this.candidates(noteDate)).filter((d) => d < noteDate).slice(0, this.maxNotes);
+    for (const date of dates) {
+      const block = this.index(await this.vault.readNote(date)).byId.get(taskId);
+      if (block) return { date, block };
+    }
+    return null;
+  }
+
   /** taskId があれば ID で遡り、ID が見つからないノートでは本文の一致に切り替える。無ければ key の一致だけ */
   async get(key: string, noteDate: string, taskId: string | null = null): Promise<TaskHistory> {
     const cacheKey = taskId ? `id:${taskId}` : `key:${key}`;
