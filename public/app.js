@@ -29,6 +29,7 @@ import {
 import { daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, toggleDueFilter } from './due.js';
 import { doneSummary, weeklyTotals } from './done.js';
 import { appendLink, collectLinks, extractLinks, linkKind, linkTitle, normalizeUrl, renamableUrls, renameLink } from './link.js';
+import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
 import { LINK_ICONS } from './link-icons.js';
 
 const POLL_MS = 2000;
@@ -1029,6 +1030,60 @@ const RefLinkList = ({ links, editSource = null, context = null, dirty = false, 
 };
 
 /**
+ * 紐づけた Claude Code のセッション（`claude --resume <ID>` で戻るため）。タスクとエピックの詳細で共通。
+ * 追加フォーム（ID は UUID のほか、トランスクリプトのパスや `claude --resume <ID>` を貼ってもよい）と一覧。
+ * 行は「なし」も含めて 26px の固定の高さにし、0 件と 1 件で下の要素が動かないようにする（2 件目からは 1 行ずつ伸びる）
+ */
+const SessionSection = ({ sessions, broken, onAdd, onRemove, onCopy }) => {
+  const [text, setText] = useState('');
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(false);
+  const id = sessionIdFrom(text);
+  const exists = !!id && sessions.some((s) => s.id === id);
+  const reason = broken
+    ? 'sessions が読めないため追加できません（コンテキストのファイルを直してください）'
+    : !text.trim()
+    ? 'セッション ID を入力してください'
+    : !id
+    ? 'セッション ID（UUID）が見つかりません'
+    : exists
+    ? 'このセッションは紐づけ済みです'
+    : '';
+  const submit = async (e) => {
+    e.preventDefault();
+    if (reason || sending) return;
+    setSending(true);
+    const ok = await onAdd(id, note);
+    setSending(false);
+    if (ok) (setText(''), setNote(''));
+  };
+  return html`<h2>セッション</h2>
+    <form class="session-form" data-session-form onSubmit=${submit}>
+      <input
+        type="text"
+        aria-label="セッション ID"
+        placeholder="セッション ID（UUID・トランスクリプトのパス・claude --resume …）"
+        value=${text}
+        onInput=${(e) => setText(e.currentTarget.value)}
+      />
+      <input type="text" aria-label="セッションのメモ" placeholder="メモ（任意）" maxlength="200" value=${note} onInput=${(e) => setNote(e.currentTarget.value)} />
+      <button type="submit" disabled=${!!reason || sending} title=${reason || 'このセッションを紐づける（cwd はトランスクリプトから補う）'}>追加</button>
+    </form>
+    ${sessions.length
+      ? html`<ul class="sessions" data-sessions>
+          ${sessions.map((s) => html`<li key=${s.id} data-session=${s.id}>
+            <code class="session-id" title=${s.id}>${shortSessionId(s.id)}</code>
+            <span class="session-cwd" title=${s.cwd || '起動したディレクトリは不明'}>${s.cwd ? tildePath(s.cwd) : '（cwd 不明）'}</span>
+            <span class="session-note" title=${s.note}>${s.note}</span>
+            <span class="session-date">${s.date}</span>
+            <button type="button" class="session-copy" data-session-copy title="セッション ID をクリップボードにコピー" onClick=${() => onCopy(s)}>コピー</button>
+            <button type="button" class="session-remove" data-session-remove aria-label="セッションの紐づけを外す" title="紐づけを外す" disabled=${broken} onClick=${() => onRemove(s)}>×</button>
+          </li>`)}
+        </ul>`
+      : html`<div class="meta session-none" data-sessions-none>${broken ? 'sessions が読めません（コンテキストのファイルを直してください）' : 'なし'}</div>`}`;
+};
+
+/**
  * コンテキストの本文の末尾へ URL のリンクを 1 行（`- [表示名](URL)`、表示名が空なら `- URL`）足して、その場で保存する。
  * 本文に未保存の変更があるときは、その変更まで一緒に保存しないよう押せなくする
  */
@@ -1370,6 +1425,8 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
   const { history, error: historyError } = useHistory(task.key, historyId, task.raw, task.children.join('\n'), note.date);
   const addLog = useCallback((date, text) => actions.addLog(task, context, date, text), [task, context]);
   const removeLog = useCallback((entry) => actions.removeLog(context, entry), [context]);
+  const addSession = useCallback((id, sessionNote) => actions.addSession({ task }, id, sessionNote), [task]);
+  const removeSession = useCallback((s) => actions.removeSession('task', context, s), [context]);
   const saveContext = useCallback(
     (b, okText, origin, hooks) => actions.saveContext(task, context, b, okText, origin, hooks),
     [task, context],
@@ -1437,6 +1494,14 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
       : html`<div class="sec-none"><h2>サブ項目</h2><div class="meta">なし</div></div>`}
 
     <${RefLinks} task=${task} context=${context} ctxDirty=${ctxDirty} onSave=${saveContext} />
+
+    <${SessionSection}
+      sessions=${context?.sessions ?? NO_SESSIONS}
+      broken=${!!context?.sessionsBroken}
+      onAdd=${addSession}
+      onRemove=${removeSession}
+      onCopy=${actions.copySession}
+    />
 
     <h2>作業の時系列</h2>
     <${LogForm} today=${today} onAdd=${addLog} />
@@ -1552,6 +1617,8 @@ const taskLabel = (body) => {
   return t.length > 16 ? `${t.slice(0, 16)}…` : t || '（無題）';
 };
 
+/** セッションが無いときの空配列（毎回作ると子に別物として渡るので 1 つだけ） */
+const NO_SESSIONS = [];
 /** 進み具合が届く前の完了の一覧（毎回 [] を作ると集計の useMemo が描画のたびにやり直しになる） */
 const NO_COMPLETED = [];
 
@@ -1689,6 +1756,8 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, con
   );
   const addLog = useCallback((date, text) => actions.addEpicLog(name, context, date, text), [name, context]);
   const removeLog = useCallback((entry) => actions.removeEpicLog(context, entry), [context]);
+  const addSession = useCallback((id, sessionNote) => actions.addSession({ epic: name }, id, sessionNote), [name]);
+  const removeSession = useCallback((s) => actions.removeSession('epic', context, s), [context]);
   // 進み具合が無いときの理由。取れなかった（エラー）／取れたがこのエピックが無い（最後のタスクを消した・エピックを外した）／まだ届いていない
   const missing = summary ? null : error && !loaded ? 'エピックの進み具合を読み込めません' : loaded ? 'このエピックのタスクはありません' : null;
   return html`<div class="epic-detail" data-epic-detail=${name}>
@@ -1716,6 +1785,14 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, con
     <h2>参照リンク</h2>
     <${ContextLinkForm} context=${context} dirty=${ctxDirty} onSave=${saveContext} />
     <${RefLinkList} links=${links} editSource="背景・目的" context=${context} dirty=${ctxDirty} onSave=${saveContext} />
+
+    <${SessionSection}
+      sessions=${context?.sessions ?? NO_SESSIONS}
+      broken=${!!context?.sessionsBroken}
+      onAdd=${addSession}
+      onRemove=${removeSession}
+      onCopy=${actions.copySession}
+    />
 
     <h2>未完了（表示中のノート） <span class="meta">${open.length}</span></h2>
     ${open.length === 0
@@ -2782,6 +2859,34 @@ const App = () => {
       },
       // Alt+↑↓。複数選択中は選択中の各ブロックを 1 つずつ動かす（1 回の reorder）。端で動けないときは何もしない
       moveSel: (task, direction) => (selRef.current.picked.length > 1 ? step(direction) : actions.move(task, direction)),
+      // Claude Code のセッションを紐づける。on は { task } か { epic }。cwd はサーバーがトランスクリプトから補う
+      addSession: async (on, sessionId, note) => {
+        const s = stateRef.current;
+        const t = on.task ? target(on.task) : { epic: on.epic, createEpic: true };
+        const next = await run(
+          () => api.post('/api/context/session', { target: t, sessionId, note: note.trim() || null, date: s?.today ?? s?.note?.date }),
+          'セッションを紐づけました',
+        );
+        return !!next;
+      },
+      removeSession: async (kind, context, session) => {
+        if (!context) return false;
+        if (!window.confirm(`このセッションの紐づけを外しますか？\n\n${session.id}${session.note ? `\n${session.note}` : ''}`)) return false;
+        const next = await run(
+          () => api.post('/api/context/session/delete', { kind, id: context.id, sessionId: session.id }),
+          'セッションの紐づけを外しました',
+        );
+        return !!next;
+      },
+      // セッション ID だけをクリップボードに入れる（`claude --resume` に貼る）
+      copySession: async (session) => {
+        try {
+          await navigator.clipboard.writeText(session.id);
+          show('ok', 'セッション ID をコピーしました', 2500);
+        } catch {
+          show('error', 'クリップボードにコピーできませんでした');
+        }
+      },
       addLog: async (task, context, date, text) => {
         const next = await run(
           () =>

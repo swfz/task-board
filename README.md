@@ -52,6 +52,7 @@ OBSIDIAN_VAULT=/tmp/tb/vault TASK_CONTEXT_DIR=/tmp/tb/contexts TASK_BOARD_BACKUP
 | `RETRO_DIR` | `~/tmp/retrospectives` | `import-retro` が読む振り返り材料のディレクトリ |
 | `PORT` | `48731` | 待ち受けポート。bind 先は常に `127.0.0.1` |
 | `POLL_INTERVAL_MS` | `2000` | サーバーがファイルの変化を確かめる間隔 |
+| `CLAUDE_PROJECTS_DIR` | `~/.claude/projects` | Claude Code のトランスクリプトの置き場所。セッションを紐づけるとき cwd を省くと、ここの `*/<セッション ID>.jsonl` の先頭付近から読んで補う |
 
 ## 仕様
 
@@ -411,8 +412,33 @@ retrospective スキルが出したアクションアイテムは、先頭の行
     - 同じ ID が複数の行にあるタスク（`duplicateId`）は 409。行の ID が見つからなければ 404
 - エピックは、表示中のノートの `[epic:: ]` にある名前か、エピックのコンテキストの名前だけ。以前の名前（`aliases`）を渡すと今の名前を案内して 400。どちらにも無い名前は 404 で、新しく作るときは `createEpic: true`
 - 入力の検証（`title`・`log`・`source` は 1 行、`body` は空でない、`date` は YYYY-MM-DD）は書き込みの前に行う（400）。作業ログを足すコンテキストの `log` が読めない（手で壊した）ときは、本文も書かずに 422
-- 応答は `{ result: { kind, contextId, taskId?, appended, logAdded, marker } }`。状態は返さない（画面には次のポーリングで届く）
+- 任意で `session: { id, cwd?, note? }` を足すと、同じ直列処理で Claude Code のセッションも紐づける（「Claude Code のセッション」参照）。冪等で、本文が既にあって `appended: false` のときも、まだ無いセッションなら紐づける。`sessions` が読めないコンテキストでは、本文も書かずに 422
+- 応答は `{ result: { kind, contextId, taskId?, appended, logAdded, marker, sessionId? } }`。状態は返さない（画面には次のポーリングで届く）
 - 処理は `src/append.ts`（`parseAppendInput` / `appendContext`）
+
+### Claude Code のセッション
+
+タスクやエピックで作業した Claude Code のセッションを紐づけておき、後で `claude --resume <ID>` で戻れるようにする。task-context スキルは追記（`/api/context/append`）のときに `session` を付けて自動で紐づけ、画面の詳細の「セッション」欄からも手で足せる。
+
+- 保存: タスク・エピックのコンテキストの frontmatter の `sessions` に、作業ログと同じく 1 行の JSON 配列で持つ。無ければ行ごと省く
+
+    ```markdown
+    sessions: [{"id":"0f8e2c1a-...","cwd":"/home/u/work/repo","note":"調査の続き","date":"2026-12-04","created":"2026-12-04T03:00:00.000Z"}]
+    ```
+
+    - `id` は UUID（小文字にそろえる）。`cwd` はセッションを起動したディレクトリ（`claude --resume` はそこで起動しないと見つからないので持つ。分からなければ空）、`note` は任意のメモ
+    - 同じ `id` は 1 件にまとめる（冪等）。既にあれば、`cwd`・`note` が空のときだけ入力の値で補う
+    - `sessions` が読めない（手で壊した）ときは元の文字列のまま残し、追加・削除は 422。画面には `sessionsBroken: true` で渡し、欄に理由を出して追加・削除を止める
+- `POST /api/context/session`: `{ target, sessionId, cwd?, note?, date }`。`target` は追記と同じ（`{ taskId }`・`{ date, line, original }`・`{ epic, createEpic? }`）。コンテキストが無ければ追記と同じ規則で作る（タスクは本文で既存のものを探さず、行の ID 付きで新しく作る）。応答は状態に `result: { kind, contextId, sessionId, changed }` を足したもの
+- `POST /api/context/session/delete`: `{ id, sessionId, kind? }`。`id` はコンテキストの ID、`kind` は `task`（既定）か `epic`
+- cwd の補完: `cwd` を省くと、サーバーが `CLAUDE_PROJECTS_DIR`（既定 `~/.claude/projects`）の `*/<sessionId>.jsonl` を探し、先頭 50 行（256KB まで）のうち最初に `cwd` を持つ行の値を使う。見つからなければ cwd なしで保存する。`sessionId` は UUID の形のときだけ受け付け、パスを組み立てる前に確かめる（`../` などで外を読ませない）
+- 画面（タスク詳細・エピック詳細とも参照リンクの下）
+    - 一覧: 短縮 ID（先頭 8 桁。マウスを置くと全体）・cwd（ホームの下は `~` で始める。不明なら「（cwd 不明）」）・メモ・日付・「コピー」・×
+    - 「コピー」はセッション ID だけをクリップボードに入れる（通知「セッション ID をコピーしました」）。`claude --resume` に貼って使う
+    - × は確認してから外す
+    - 追加フォーム: ID の欄には UUID のほか、トランスクリプトのパス（`…/<ID>.jsonl`）や `claude --resume <ID>` を貼ってもよい（UUID を取り出す。複数あれば最後）。取り出せない・紐づけ済み・`sessions` が読めないときは「追加」を押せない（理由はツールチップ）。cwd はサーバーが補う
+    - 高さ: 追加フォームは 30px、一覧の行と「なし」は 26px の固定。0 件と 1 件、フォームの有効と無効で、下の見出し・作業ログの位置は動かない（2 件目からは 1 行ずつ伸びる）
+- ID の取り出しと表示の整形は `public/session.js`（単体テストは `src/session-ref.test.ts`）。保存と cwd の補完は `src/sessions.ts`、紐づけの本体は `src/append.ts` の `attachSession`
 
 ### 全文置換の楽観ロック（`expectedUpdated`）
 
@@ -645,7 +671,8 @@ log: [{"id":"...","date":"2026-12-03","text":"キックオフ","created":"..."}]
 | `src/import-retro.ts` | `pnpm import-retro`。振り返り材料の経緯と作業ログをコンテキストへ取り込む（照合・計画・適用・本文を出さない出力） |
 | `src/match.ts` | コンテキストとタスクの照合（ID → 本文の順）、bigram の類似度 |
 | `src/board.ts` | 画面に出す状態の組み立て。内容が変わったときだけ version を進める |
-| `src/append.ts` | コンテキストへの節の追記（`POST /api/context/append`）。入力の検証・対象の解決・冪等な追記と作業ログ |
+| `src/append.ts` | コンテキストへの節の追記（`POST /api/context/append`）。入力の検証・対象の解決・冪等な追記と作業ログ。セッションの紐づけ（`POST /api/context/session`） |
+| `src/sessions.ts` | Claude Code のセッション（frontmatter の `sessions`）の読み書き・冪等な追加・トランスクリプトからの cwd の補完 |
 | `openapi.json` | API の定義（OpenAPI 3.1。`GET /api/openapi.json` で返す） |
 | `src/*.test.ts` | 単体テスト（`node --test`）。`src/server.test.ts` はサーバーを別プロセスで起動して HTTP の層を確かめる |
 | `public/` | フロント（Preact + htm、marked、DOMPurify を CDN の固定バージョンで読む） |

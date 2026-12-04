@@ -7,6 +7,8 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkLogEntry } from './context.ts';
 import { ID_RE, LOG_ID_RE, LogFormatError, newId } from './context.ts';
+import type { ClaudeSession } from './sessions.ts';
+import { parseSessions, SessionFormatError, sessionsLine } from './sessions.ts';
 
 export interface EpicContext {
   id: string;
@@ -25,6 +27,10 @@ export interface EpicContext {
   log: WorkLogEntry[];
   /** log の値が読めなかったときの元の文字列。書き戻すときはこれをそのまま残す（ログを黙って消さない） */
   logRaw?: string;
+  /** 紐づけた Claude Code のセッション（記録順） */
+  sessions?: ClaudeSession[];
+  /** sessions の値が読めなかったときの元の文字列（書き戻すときはそのまま残す） */
+  sessionsRaw?: string;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -43,6 +49,7 @@ export const serializeEpic = (c: EpicContext): string =>
     `created: ${c.created}`,
     `updated: ${c.updated}`,
     ...(c.logRaw !== undefined ? [`log: ${c.logRaw}`] : c.log.length ? [`log: ${JSON.stringify(c.log)}`] : []),
+    ...sessionsLine(c),
     '---',
     '',
   ].join('\n') + c.body;
@@ -99,6 +106,7 @@ export const parseEpic = (text: string): EpicContext | null => {
     body,
     log,
     ...(logRaw !== undefined ? { logRaw } : {}),
+    ...parseSessions(fm.sessions),
   };
 };
 
@@ -182,12 +190,13 @@ export class EpicContextStore {
   }
 
   /** 変更があるときだけ書く */
-  async update(id: string, patch: Partial<Pick<EpicContext, 'body' | 'log' | 'name' | 'aliases'>>): Promise<EpicContext | null> {
+  async update(id: string, patch: Partial<Pick<EpicContext, 'body' | 'log' | 'name' | 'aliases' | 'sessions'>>): Promise<EpicContext | null> {
     const c = await this.get(id);
     if (!c) return null;
     if (patch.log && c.logRaw !== undefined) throw new LogFormatError(id);
+    if (patch.sessions && c.sessionsRaw !== undefined) throw new SessionFormatError(id);
     const next = { ...c, ...patch };
-    if (next.body === c.body && next.log === c.log && next.name === c.name && next.aliases === c.aliases) return c;
+    if (next.body === c.body && next.log === c.log && next.name === c.name && next.aliases === c.aliases && next.sessions === c.sessions) return c;
     next.updated = nowIso();
     await this.write(next);
     return next;
@@ -205,6 +214,14 @@ export class EpicContextStore {
     if (c?.logRaw !== undefined) throw new LogFormatError(id);
     if (!c || !c.log.some((e) => e.id === logId)) return null;
     return await this.update(id, { log: c.log.filter((e) => e.id !== logId) });
+  }
+
+  /** セッションを 1 件消す。無ければ null */
+  async removeSession(id: string, sessionId: string): Promise<EpicContext | null> {
+    const c = await this.get(id);
+    if (c?.sessionsRaw !== undefined) throw new SessionFormatError(id);
+    if (!c || !c.sessions?.some((s) => s.id === sessionId)) return null;
+    return await this.update(id, { sessions: c.sessions.filter((s) => s.id !== sessionId) });
   }
 
   /**
