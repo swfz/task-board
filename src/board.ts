@@ -3,6 +3,7 @@
 
 import type { ContextStore, TaskContext } from './context.ts';
 import type { EpicContext, EpicContextStore } from './epic-context.ts';
+import type { ClaudeSession } from './sessions.ts';
 import type { DueGroup } from './todo.ts';
 import type { PastDone } from './match.ts';
 import { reconcile, topCandidates } from './match.ts';
@@ -13,6 +14,10 @@ import { DONE_DAYS, DONE_LOOKBACK_DAYS, doneStats } from './stats.ts';
 import { mapLimit } from './pool.ts';
 import type { EpicSummary } from './epics.ts';
 import { epicStats } from './epics.ts';
+
+/** 画面に渡すセッション一覧。sessions が読めなければ空にして sessionsBroken を立てる（画面は追加・削除を止めて理由を出す） */
+const sessionsView = (c: { sessions?: ClaudeSession[]; sessionsRaw?: string }): { sessions: ClaudeSession[]; sessionsBroken?: true } =>
+  c.sessionsRaw !== undefined ? { sessions: [], sessionsBroken: true } : { sessions: c.sessions ?? [] };
 
 export const PAST_DONE_DAYS = 14;
 /** 完了の件数を数えるときに同時に読むノートの数 */
@@ -67,7 +72,7 @@ export interface BoardState {
   note: { date: string; obsidianUrl: string } | null;
   tasks: TaskView[];
   orphans: OrphanView[];
-  contexts: Record<string, Pick<TaskContext, 'id' | 'task' | 'taskId' | 'status' | 'updated' | 'body' | 'log'>>;
+  contexts: Record<string, Pick<TaskContext, 'id' | 'task' | 'taskId' | 'status' | 'updated' | 'body' | 'log'> & { sessions: ClaudeSession[]; sessionsBroken?: true }>;
   unresolvedLinks: number;
   /** ID の無いタスクの件数（「ID を振る」の対象） */
   missingIds: number;
@@ -76,7 +81,7 @@ export interface BoardState {
   /** 日ごとの完了の件数（一覧の上の件数の行に出す） */
   done: DoneStats;
   /** エピックのコンテキスト（背景・目的、作業ログ、以前の名前）。エピック名の順 */
-  epicContexts: Pick<EpicContext, 'id' | 'name' | 'aliases' | 'updated' | 'body' | 'log'>[];
+  epicContexts: (Pick<EpicContext, 'id' | 'name' | 'aliases' | 'updated' | 'body' | 'log'> & { sessions: ClaudeSession[]; sessionsBroken?: true })[];
 }
 
 /** 照合でコンテキストが付きうる行か（同じキーの先頭の行、または行の ID の先頭の行） */
@@ -286,6 +291,7 @@ export class Board {
         updated: c.updated,
         body: c.body,
         log: c.log,
+        ...sessionsView(c),
       };
     }
 
@@ -306,7 +312,7 @@ export class Board {
       duplicateIds: result.duplicateIds,
       done: await this.doneStats(today),
       epicContexts: ((await this.epicStore?.list()) ?? [])
-        .map((c) => ({ id: c.id, name: c.name, aliases: c.aliases, updated: c.updated, body: c.body, log: c.log }))
+        .map((c) => ({ id: c.id, name: c.name, aliases: c.aliases, updated: c.updated, body: c.body, log: c.log, ...sessionsView(c) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ja')),
     };
     const json = JSON.stringify(body);

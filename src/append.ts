@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import type { ContextStore, WorkLogEntry } from './context.ts';
 import { LogFormatError, newLogEntry } from './context.ts';
 import type { EpicContextStore } from './epic-context.ts';
+import type { ClaudeSession } from './sessions.ts';
+import { InvalidSessionError, mergeSession, SessionFormatError, sessionInput } from './sessions.ts';
 import { DATE_RE, InvalidInputError, normalizeEpic, taskIdOf, withTaskId } from './todo.ts';
 import type { Vault } from './vault.ts';
 import { ConflictError, NotFoundError } from './vault.ts';
@@ -28,6 +30,15 @@ export interface AppendInput {
   log: string | null;
   /** log を明示したか（省略時の既定文は、本文を追記したときだけ残す） */
   logExplicit: boolean;
+  /** 同時に紐づける Claude Code のセッション（任意）。cwd が空なら、サーバーがトランスクリプトから補う */
+  session: SessionInput | null;
+}
+
+/** 紐づけるセッションの入力（検証済み） */
+export interface SessionInput {
+  id: string;
+  cwd: string;
+  note: string;
 }
 
 export interface AppendResult {
@@ -38,6 +49,8 @@ export interface AppendResult {
   appended: boolean;
   logAdded: boolean;
   marker: string;
+  /** session を指定したとき、紐づけたセッション ID（既に紐づいていても返す） */
+  sessionId?: string;
 }
 
 /** 追記先の解決に使う、今の一覧（board の状態）の一部 */
@@ -124,7 +137,53 @@ export const parseAppendInput = (b: Record<string, unknown>): AppendInput => {
   else log = oneLine(b.log, 'log', 500);
   // 作業ログの検証（改行・空）は newLogEntry と同じ。ここで通しておけば、本文を書いた後にログで 400 にならない
   if (log !== null) newLogEntry(date, log);
-  return { target, title, body, date, source, log, logExplicit: b.log !== undefined && b.log !== null };
+  return { target, title, body, date, source, log, logExplicit: b.log !== undefined && b.log !== null, session: optionalSession(b.session) };
+};
+
+/** session（任意）の検証。`{ id, cwd?, note? }` */
+const optionalSession = (v: unknown): SessionInput | null => {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new InvalidInputError('session が不正です');
+  const o = v as Record<string, unknown>;
+  try {
+    return sessionInput({ id: o.id, cwd: o.cwd, note: o.note });
+  } catch (e) {
+    if (e instanceof InvalidSessionError) throw new InvalidInputError(`session.${e.message}`);
+    throw e;
+  }
+};
+
+/** セッションの紐づけ（POST /api/context/session）の入力 */
+export interface SessionAttachInput {
+  target: AppendTarget;
+  session: SessionInput;
+  date: string;
+}
+
+/** リクエストの検証（書き込みの前に 400 にする） */
+export const parseSessionAttachInput = (b: Record<string, unknown>): SessionAttachInput => {
+  const target = parseTarget(b.target);
+  const date = b.date;
+  if (typeof date !== 'string' || !DATE_RE.test(date)) throw new InvalidInputError('date は YYYY-MM-DD で指定してください');
+  let session: SessionInput;
+  try {
+    session = sessionInput({ id: b.sessionId, cwd: b.cwd, note: b.note });
+  } catch (e) {
+    if (e instanceof InvalidSessionError) throw new InvalidInputError(e.message);
+    throw e;
+  }
+  return { target, session, date };
+};
+
+/** 今のセッション一覧に足した一覧（変わらなければ元の配列）。読めない sessions には書かない */
+const withSession = (
+  c: { id: string; sessions?: ClaudeSession[]; sessionsRaw?: string },
+  session: SessionInput | null,
+  date: string,
+): ClaudeSession[] | undefined => {
+  if (!session) return c.sessions;
+  if (c.sessionsRaw !== undefined) throw new SessionFormatError(c.id);
+  return mergeSession(c.sessions ?? [], session, date);
 };
 
 const hasLog = (log: WorkLogEntry[], date: string, text: string): boolean =>
@@ -152,7 +211,42 @@ const appendTask = async (
   marker: string,
   section: string,
 ): Promise<AppendResult> => {
-  const { state, store } = deps;
+  const { store } = deps;
+  const row = resolveRow(deps.state, target);
+  const sessionId = input.session ? { sessionId: input.session.id } : {};
+
+  if (row.contextId) {
+    const c = await store.get(row.contextId);
+    if (!c) throw new ConflictError('コンテキストが見つかりません。状態を取り直してください');
+    const { appended, wantLog } = plan(input, marker, c.body, c.log);
+    // 本文を書いた後にログ・セッションで失敗しないよう、読めない log・sessions は先に断る
+    if (wantLog && c.logRaw !== undefined) throw new LogFormatError(c.id);
+    const sessions = withSession(c, input.session, input.date);
+    // ID の無い行は、行の指定で何か書くときだけ付ける（行の照合で 409 になれば何も書かない）
+    const newId = target.kind === 'line' && (appended || wantLog) ? await ensureLineId(deps, target) : null;
+    const log = wantLog ? [...c.log, newLogEntry(input.date, input.log!)] : c.log;
+    const patch = {
+      ...(appended ? { body: appendSection(c.body, section) } : {}),
+      ...(wantLog ? { log } : {}),
+      ...(newId && !c.taskId ? { taskId: newId } : {}),
+      ...(sessions !== c.sessions ? { sessions } : {}),
+    };
+    if (Object.keys(patch).length) await store.update(c.id, patch);
+    return { kind: 'task', contextId: c.id, taskId: newId ?? row.taskId ?? undefined, appended, logAdded: wantLog, marker, ...sessionId };
+  }
+
+  // コンテキストの無いタスク: 本文（キー）で既存のものを探さず、行の ID 付きで新しく作る。
+  // 同じ本文の、どの行にも紐付いていないコンテキストを拾って上書きしないため（照合は ID を優先するので、作ったものはこの行に付く）
+  const taskId = row.taskId ?? (target.kind === 'line' ? await ensureLineId(deps, target) : null);
+  if (!taskId) throw new ConflictError('行の ID がありません。状態を取り直してください');
+  const log = input.log !== null ? [newLogEntry(input.date, input.log)] : [];
+  const sessions = input.session ? mergeSession([], input.session, input.date) : [];
+  const c = await store.create(row.key, section, log, taskId, sessions);
+  return { kind: 'task', contextId: c.id, taskId, appended: true, logAdded: log.length > 0, marker, ...sessionId };
+};
+
+/** 行の指定を、書く直前の一覧の行に解決する（無い・変わった・ID が重複なら 404 / 409） */
+const resolveRow = (state: AppendState, target: Exclude<AppendTarget, { kind: 'epic' }>): AppendState['tasks'][number] => {
   if (!state.note) throw new NotFoundError('表示できるデイリーノートがありません');
   let row: AppendState['tasks'][number] | undefined;
   if (target.kind === 'taskId') {
@@ -165,32 +259,7 @@ const appendTask = async (
   }
   // 同じ ID の行が複数あると、どの行のコンテキストか決まらない
   if (row.duplicateId) throw new ConflictError(`ID ${row.taskId} が複数の行に書かれています。重複した行の [id:: ] を直してください`);
-
-  if (row.contextId) {
-    const c = await store.get(row.contextId);
-    if (!c) throw new ConflictError('コンテキストが見つかりません。状態を取り直してください');
-    const { appended, wantLog } = plan(input, marker, c.body, c.log);
-    // 本文を書いた後にログで失敗しないよう、読めない log は先に断る
-    if (wantLog && c.logRaw !== undefined) throw new LogFormatError(c.id);
-    // ID の無い行は、行の指定で何か書くときだけ付ける（行の照合で 409 になれば何も書かない）
-    const newId = target.kind === 'line' && (appended || wantLog) ? await ensureLineId(deps, target) : null;
-    const log = wantLog ? [...c.log, newLogEntry(input.date, input.log!)] : c.log;
-    const patch = {
-      ...(appended ? { body: appendSection(c.body, section) } : {}),
-      ...(wantLog ? { log } : {}),
-      ...(newId && !c.taskId ? { taskId: newId } : {}),
-    };
-    if (Object.keys(patch).length) await store.update(c.id, patch);
-    return { kind: 'task', contextId: c.id, taskId: newId ?? row.taskId ?? undefined, appended, logAdded: wantLog, marker };
-  }
-
-  // コンテキストの無いタスク: 本文（キー）で既存のものを探さず、行の ID 付きで新しく作る。
-  // 同じ本文の、どの行にも紐付いていないコンテキストを拾って上書きしないため（照合は ID を優先するので、作ったものはこの行に付く）
-  const taskId = row.taskId ?? (target.kind === 'line' ? await ensureLineId(deps, target) : null);
-  if (!taskId) throw new ConflictError('行の ID がありません。状態を取り直してください');
-  const log = input.log !== null ? [newLogEntry(input.date, input.log)] : [];
-  const c = await store.create(row.key, section, log, taskId);
-  return { kind: 'task', contextId: c.id, taskId, appended: true, logAdded: log.length > 0, marker };
+  return row;
 };
 
 /** 行に ID が無ければ付ける（行が変わっていれば 409）。付けた ID か、もともとの ID を返す */
@@ -209,26 +278,74 @@ const appendEpic = async (
   marker: string,
   section: string,
 ): Promise<AppendResult> => {
-  const { epicStore, state } = deps;
-  const name = target.epic;
-  let c = await epicStore.getByName(name);
-  if (!c) {
-    const inNote = state.tasks.some((t) => t.epic === name);
-    const renamed = (await epicStore.list()).find((x) => x.aliases.includes(name));
-    if (!inNote && renamed) {
-      throw new InvalidInputError(`「${name}」は以前の名前です。今の名前「${renamed.name}」で指定してください`);
-    }
-    if (!inNote && !target.createEpic) {
-      throw new NotFoundError(`エピック「${name}」がありません。新しく作るときは target.createEpic を true にしてください`);
-    }
-  }
+  const { epicStore } = deps;
+  let c = await findEpic(deps, target);
   const { appended, wantLog } = plan(input, marker, c?.body ?? '', c?.log ?? []);
   if (c && wantLog && c.logRaw !== undefined) throw new LogFormatError(c.id);
-  c ??= await epicStore.ensure(name);
+  if (c && input.session && c.sessionsRaw !== undefined) throw new SessionFormatError(c.id);
+  c ??= await epicStore.ensure(target.epic);
+  const sessions = withSession(c, input.session, input.date);
   const patch = {
     ...(appended ? { body: appendSection(c.body, section) } : {}),
     ...(wantLog ? { log: [...c.log, newLogEntry(input.date, input.log!)] } : {}),
+    ...(sessions !== c.sessions ? { sessions } : {}),
   };
   if (Object.keys(patch).length) await epicStore.update(c.id, patch);
-  return { kind: 'epic', contextId: c.id, appended, logAdded: wantLog, marker };
+  return { kind: 'epic', contextId: c.id, appended, logAdded: wantLog, marker, ...(input.session ? { sessionId: input.session.id } : {}) };
+};
+
+/**
+ * エピック名のコンテキスト。無ければ null（作ってよいかだけ確かめる）。以前の名前の指定は 400、
+ * 表示中のノートに無い名前で createEpic でなければ 404
+ */
+const findEpic = async (deps: AppendDeps, target: Extract<AppendTarget, { kind: 'epic' }>) => {
+  const { epicStore, state } = deps;
+  const name = target.epic;
+  const c = await epicStore.getByName(name);
+  if (c) return c;
+  const inNote = state.tasks.some((t) => t.epic === name);
+  const renamed = (await epicStore.list()).find((x) => x.aliases.includes(name));
+  if (!inNote && renamed) {
+    throw new InvalidInputError(`「${name}」は以前の名前です。今の名前「${renamed.name}」で指定してください`);
+  }
+  if (!inNote && !target.createEpic) {
+    throw new NotFoundError(`エピック「${name}」がありません。新しく作るときは target.createEpic を true にしてください`);
+  }
+  return null;
+};
+
+export interface SessionAttachResult {
+  kind: 'task' | 'epic';
+  contextId: string;
+  sessionId: string;
+  /** 一覧が変わったか（同じ ID が既にあり、補うものも無ければ false） */
+  changed: boolean;
+}
+
+/**
+ * セッションをコンテキストに紐づける。直列キューの中で呼ぶ。コンテキストが無ければ追記と同じ規則で作る
+ * （タスクは本文で既存のものを探さず、行の ID 付きで新しく作る。エピックは表示中のノートにあるか createEpic のときだけ）
+ */
+export const attachSession = async (deps: AppendDeps, input: SessionAttachInput): Promise<SessionAttachResult> => {
+  const { target, session, date } = input;
+  if (target.kind === 'epic') {
+    const found = await findEpic(deps, target);
+    if (found?.sessionsRaw !== undefined) throw new SessionFormatError(found!.id);
+    const c = found ?? (await deps.epicStore.ensure(target.epic));
+    const sessions = withSession(c, session, date)!;
+    if (sessions !== c.sessions) await deps.epicStore.update(c.id, { sessions });
+    return { kind: 'epic', contextId: c.id, sessionId: session.id, changed: sessions !== c.sessions };
+  }
+  const row = resolveRow(deps.state, target);
+  if (row.contextId) {
+    const c = await deps.store.get(row.contextId);
+    if (!c) throw new ConflictError('コンテキストが見つかりません。状態を取り直してください');
+    const sessions = withSession(c, session, date)!;
+    if (sessions !== c.sessions) await deps.store.update(c.id, { sessions });
+    return { kind: 'task', contextId: c.id, sessionId: session.id, changed: sessions !== c.sessions };
+  }
+  const taskId = row.taskId ?? (target.kind === 'line' ? await ensureLineId(deps, target) : null);
+  if (!taskId) throw new ConflictError('行の ID がありません。状態を取り直してください');
+  const c = await deps.store.create(row.key, '', [], taskId, mergeSession([], session, date));
+  return { kind: 'task', contextId: c.id, sessionId: session.id, changed: true };
 };

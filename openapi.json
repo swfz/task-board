@@ -82,7 +82,91 @@
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "409": { "$ref": "#/components/responses/Error" },
-          "422": { "description": "コンテキストの log が手で壊されていて読めない（ファイルを直す）", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "422": { "description": "コンテキストの log・sessions が手で壊されていて読めない（ファイルを直す）", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/context/session": {
+      "post": {
+        "summary": "タスクかエピックのコンテキストに Claude Code のセッションを紐づける",
+        "description": "後で `claude --resume <sessionId>` で戻るために、セッション ID と起動ディレクトリ（cwd）を frontmatter の sessions に記録する。\n\n- target は /api/context/append と同じ（taskId・{ date, line, original }・epic）。コンテキストが無ければ append と同じ規則で作る（本文が同じ別のコンテキストは拾わない）\n- 冪等: 同じ sessionId が既にあれば 1 件のまま。既存の cwd・note が空のときだけ入力の値で補う\n- cwd を省略すると、サーバーが Claude Code のトランスクリプト（CLAUDE_PROJECTS_DIR、既定 ~/.claude/projects の */<sessionId>.jsonl）の先頭付近の行の cwd を読んで補う。見つからなければ cwd なしで保存\n- sessionId は UUID だけ受け付ける\n- sessions が手で壊されていて読めなければ 422（元の文字列は書き換えない）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["target", "sessionId", "date"],
+                "properties": {
+                  "target": { "$ref": "#/components/schemas/AppendRequest/properties/target" },
+                  "sessionId": { "type": "string", "format": "uuid", "description": "Claude Code のセッション ID（環境変数 CLAUDE_CODE_SESSION_ID）" },
+                  "cwd": { "type": ["string", "null"], "maxLength": 1000, "description": "セッションを起動したディレクトリ（絶対パス）。省略でトランスクリプトから補う" },
+                  "note": { "type": ["string", "null"], "maxLength": 200, "description": "メモ（1 行・任意）" },
+                  "date": { "type": "string", "format": "date", "description": "紐づけた日" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "状態（BoardState）に紐づけの結果 result を足したもの",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/BoardState" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "result": {
+                          "type": "object",
+                          "required": ["kind", "contextId", "sessionId", "changed"],
+                          "properties": {
+                            "kind": { "enum": ["task", "epic"] },
+                            "contextId": { "type": "string" },
+                            "sessionId": { "type": "string" },
+                            "changed": { "type": "boolean", "description": "一覧が変わったか（既にあり、補うものも無ければ false）" }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/context/session/delete": {
+      "post": {
+        "summary": "タスクかエピックのコンテキストから、紐づけたセッションを 1 件外す",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["id", "sessionId"],
+                "properties": {
+                  "id": { "type": "string", "description": "コンテキストの ID（kind が epic ならエピックのコンテキストの ID）" },
+                  "kind": { "enum": ["task", "epic"], "default": "task" },
+                  "sessionId": { "type": "string", "format": "uuid" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/State" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -317,7 +401,17 @@
           "body": { "type": "string", "description": "節の本文（Markdown）。前後の改行は除く。見出し（##）は含めない。中の改行コードはそのまま使うので、同じ内容でも LF と CRLF では marker が変わる（LF で送る）" },
           "date": { "type": "string", "format": "date", "description": "見出しと作業ログの日付" },
           "source": { "type": ["string", "null"], "maxLength": 2000, "description": "出典（URL など 1 行）。あれば節の末尾に『- 出典: 』で足す" },
-          "log": { "type": ["string", "null"], "maxLength": 500, "description": "作業ログの文（1 行）。省略で『<title>を登録』、null で残さない" }
+          "log": { "type": ["string", "null"], "maxLength": 500, "description": "作業ログの文（1 行）。省略で『<title>を登録』、null で残さない" },
+          "session": {
+            "type": ["object", "null"],
+            "description": "同時に紐づける Claude Code のセッション（任意）。/api/context/session と同じく冪等で、cwd を省略するとトランスクリプトから補う",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "cwd": { "type": ["string", "null"], "maxLength": 1000 },
+              "note": { "type": ["string", "null"], "maxLength": 200 }
+            }
+          }
         }
       },
       "AppendResult": {
@@ -329,7 +423,8 @@
           "taskId": { "type": "string", "description": "タスクの行の ID（付けたものを含む）" },
           "appended": { "type": "boolean", "description": "本文に節を足したか。同じ marker が既にあれば false" },
           "logAdded": { "type": "boolean" },
-          "marker": { "type": "string" }
+          "marker": { "type": "string" },
+          "sessionId": { "type": "string", "description": "session を指定したとき、紐づけたセッション ID（既にあっても返す）" }
         }
       },
       "Task": {
@@ -350,6 +445,17 @@
           "tags": { "type": "array", "items": { "type": "string" } },
           "children": { "type": "array", "items": { "type": "string" } },
           "contextId": { "type": ["string", "null"], "description": "紐付いたコンテキストの ID" }
+        }
+      },
+      "ClaudeSession": {
+        "type": "object",
+        "required": ["id", "cwd", "note", "date", "created"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "cwd": { "type": "string", "description": "起動したディレクトリ。分からなければ空" },
+          "note": { "type": "string" },
+          "date": { "type": "string", "format": "date" },
+          "created": { "type": "string" }
         }
       },
       "WorkLogEntry": {
@@ -382,7 +488,9 @@
                 "status": { "enum": ["active", "done", "orphan", "deleted"] },
                 "updated": { "type": "string" },
                 "body": { "type": "string" },
-                "log": { "type": "array", "items": { "$ref": "#/components/schemas/WorkLogEntry" } }
+                "log": { "type": "array", "items": { "$ref": "#/components/schemas/WorkLogEntry" } },
+                "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/ClaudeSession" }, "description": "紐づけた Claude Code のセッション（記録順）" },
+                "sessionsBroken": { "type": "boolean", "description": "frontmatter の sessions が読めないとき true（sessions は空。追加・削除は 422）" }
               }
             }
           },
@@ -396,7 +504,9 @@
                 "aliases": { "type": "array", "items": { "type": "string" }, "description": "以前の名前" },
                 "updated": { "type": "string" },
                 "body": { "type": "string" },
-                "log": { "type": "array", "items": { "$ref": "#/components/schemas/WorkLogEntry" } }
+                "log": { "type": "array", "items": { "$ref": "#/components/schemas/WorkLogEntry" } },
+                "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/ClaudeSession" }, "description": "紐づけた Claude Code のセッション（記録順）" },
+                "sessionsBroken": { "type": "boolean", "description": "frontmatter の sessions が読めないとき true（sessions は空。追加・削除は 422）" }
               }
             }
           },

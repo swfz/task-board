@@ -4,6 +4,8 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ClaudeSession } from './sessions.ts';
+import { parseSessions, SessionFormatError, sessionsLine } from './sessions.ts';
 
 export type ContextStatus = 'active' | 'done' | 'orphan' | 'deleted';
 
@@ -31,6 +33,10 @@ export interface TaskContext {
   log: WorkLogEntry[];
   /** log の値が読めなかったときの元の文字列。書き戻すときはこれをそのまま残す（ログを黙って消さない） */
   logRaw?: string;
+  /** 紐づけた Claude Code のセッション（記録順）。frontmatter の sessions に 1 行の JSON 配列で持つ */
+  sessions?: ClaudeSession[];
+  /** sessions の値が読めなかったときの元の文字列（log と同じく、書き戻すときはそのまま残す） */
+  sessionsRaw?: string;
 }
 
 export const ID_RE = /^[a-z0-9]{12}$/;
@@ -60,6 +66,7 @@ export const serialize = (c: TaskContext): string =>
     `updated: ${c.updated}`,
     `status: ${c.status}`,
     ...(c.logRaw !== undefined ? [`log: ${c.logRaw}`] : c.log.length ? [`log: ${JSON.stringify(c.log)}`] : []),
+    ...sessionsLine(c),
     '---',
     '',
   ].join('\n') + c.body;
@@ -121,6 +128,7 @@ export const parse = (text: string): TaskContext | null => {
     status: STATUSES.includes(fm.status as ContextStatus) ? (fm.status as ContextStatus) : 'active',
     body,
     ...parseLog(fm.log),
+    ...parseSessions(fm.sessions),
   };
 };
 
@@ -198,7 +206,7 @@ export class ContextStore {
     await writeFile(this.path(c.id), serialize(c));
   }
 
-  async create(task: string, body: string, log: WorkLogEntry[] = [], taskId?: string): Promise<TaskContext> {
+  async create(task: string, body: string, log: WorkLogEntry[] = [], taskId?: string, sessions: ClaudeSession[] = []): Promise<TaskContext> {
     const now = nowIso();
     const c: TaskContext = {
       id: newId(),
@@ -209,6 +217,7 @@ export class ContextStore {
       status: 'active',
       body,
       log,
+      ...(sessions.length ? { sessions } : {}),
     };
     await this.write(c);
     return c;
@@ -229,15 +238,24 @@ export class ContextStore {
     return await this.update(id, { log: c.log.filter((e) => e.id !== logId) });
   }
 
+  /** セッションを 1 件消す。無ければ null */
+  async removeSession(id: string, sessionId: string): Promise<TaskContext | null> {
+    const c = await this.get(id);
+    if (c?.sessionsRaw !== undefined) throw new SessionFormatError(id);
+    if (!c || !c.sessions?.some((s) => s.id === sessionId)) return null;
+    return await this.update(id, { sessions: c.sessions.filter((s) => s.id !== sessionId) });
+  }
+
   /** 変更があるときだけ書く。touch=false（照合による status の自動更新）では updated を進めない */
   async update(
     id: string,
-    patch: Partial<Pick<TaskContext, 'task' | 'taskId' | 'status' | 'body' | 'log'>>,
+    patch: Partial<Pick<TaskContext, 'task' | 'taskId' | 'status' | 'body' | 'log' | 'sessions'>>,
     touch = true,
   ): Promise<TaskContext | null> {
     const c = await this.get(id);
     if (!c) return null;
     if (patch.log && c.logRaw !== undefined) throw new LogFormatError(id);
+    if (patch.sessions && c.sessionsRaw !== undefined) throw new SessionFormatError(id);
     const next = { ...c, ...patch };
     // taskId: undefined を渡すと消す
     if ('taskId' in patch && !patch.taskId) delete next.taskId;
@@ -246,7 +264,8 @@ export class ContextStore {
       next.taskId === c.taskId &&
       next.status === c.status &&
       next.body === c.body &&
-      next.log === c.log
+      next.log === c.log &&
+      next.sessions === c.sessions
     ) {
       return c;
     }

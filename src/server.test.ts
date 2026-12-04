@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { after, before, test } from 'node:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeFixture, readText, removeDir } from './testutil.ts';
 
@@ -19,7 +21,14 @@ before(async () => {
   const f = await makeFixture();
   dir = f.dir;
   proc = spawn(process.execPath, [SERVER], {
-    env: { PATH: process.env.PATH, OBSIDIAN_VAULT: f.vault, TASK_CONTEXT_DIR: f.contexts, TASK_BOARD_BACKUP_DIR: f.backup, PORT: String(PORT) },
+    env: {
+      PATH: process.env.PATH,
+      OBSIDIAN_VAULT: f.vault,
+      TASK_CONTEXT_DIR: f.contexts,
+      TASK_BOARD_BACKUP_DIR: f.backup,
+      PORT: String(PORT),
+      CLAUDE_PROJECTS_DIR: join(f.dir, 'claude-projects'),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await new Promise<void>((resolve, reject) => {
@@ -124,4 +133,41 @@ test('server: コンテキストの無いタスクとして key で保存しよ�
   const other = after.tasks.find((t: { body: string }) => t.body.startsWith('本を読む'));
   const ok = await post('/api/context', { key: other.key, body: '本文', task: { date: after.note.date, line: other.line, original: other.raw } });
   assert.equal(ok.status, 200);
+});
+
+test('server: /api/context/session は cwd をトランスクリプトから補い、同じ ID は 1 件。読めない sessions は 422', async () => {
+  const sid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  await mkdir(join(dir, 'claude-projects', '-home-u-repo'), { recursive: true });
+  await writeFile(join(dir, 'claude-projects', '-home-u-repo', `${sid}.jsonl`), `${JSON.stringify({ type: 'user', cwd: '/home/u/repo' })}\n`);
+  const s = await state();
+  const row = s.tasks.find((t: { body: string }) => t.body.startsWith('本を読む'));
+  const target = { date: s.note.date, line: row.line, original: row.raw };
+  assert.equal((await post('/api/context/session', { target, sessionId: '../../x', date: '2026-12-04' })).status, 400);
+  const r = await post('/api/context/session', { target, sessionId: sid.toUpperCase(), note: 'メモ', date: '2026-12-04' });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.result.changed, true);
+  const ctx = r.json.contexts[r.json.result.contextId];
+  assert.deepEqual(ctx.sessions.map((x: Record<string, string>) => [x.id, x.cwd, x.note]), [[sid, '/home/u/repo', 'メモ']]);
+  const after = await state();
+  const now = after.tasks.find((t: { contextId: string }) => t.contextId === r.json.result.contextId);
+  const again = await post('/api/context/session', { target: { taskId: now.taskId }, sessionId: sid, date: '2026-12-05' });
+  assert.equal(again.json.result.changed, false);
+  assert.equal(again.json.contexts[r.json.result.contextId].sessions.length, 1);
+  // append の session（cwd 省略）でも補う
+  const other = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  await writeFile(join(dir, 'claude-projects', '-home-u-repo', `${other}.jsonl`), `${JSON.stringify({ cwd: '/home/u/repo2' })}\n`);
+  const ap = await post('/api/context/append', { target: { taskId: now.taskId }, title: 'T', body: 'b', date: '2026-12-04', session: { id: other } });
+  assert.equal(ap.json.result.sessionId, other);
+  assert.deepEqual((await state()).contexts[r.json.result.contextId].sessions.map((x: Record<string, string>) => x.cwd), ['/home/u/repo', '/home/u/repo2']);
+  // 削除
+  assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: other })).status, 200);
+  assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: other })).status, 404);
+  assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: sid, kind: 'x' })).status, 400);
+  // 読めない sessions
+  const path = join(dir, 'contexts', `${r.json.result.contextId}.md`);
+  await writeFile(path, (await readText(path)).replace(/^sessions: .*$/m, 'sessions: 壊れた'));
+  assert.equal((await state()).contexts[r.json.result.contextId].sessionsBroken, true);
+  assert.equal((await post('/api/context/session', { target: { taskId: now.taskId }, sessionId: other, date: '2026-12-04' })).status, 422);
+  assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: sid })).status, 422);
+  assert.match(await readText(path), /^sessions: 壊れた$/m);
 });

@@ -1080,6 +1080,68 @@ body.row-resizing * {
   margin-top: 8px;
   height: 30px;
 }
+/* セッション（Claude Code）。追加フォームは参照リンクの追加と同じ 30px、行は「なし」も含めて 26px の固定の高さ */
+.session-form {
+  display: flex;
+  gap: 6px;
+  height: 30px;
+  margin-bottom: 6px;
+}
+.session-form input:first-child {
+  flex: 2 1 0;
+  min-width: 0;
+}
+.session-form input + input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.session-form button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.sessions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sessions li,
+.session-none {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  min-width: 0;
+}
+.session-id {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+.session-cwd,
+.session-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-cwd {
+  flex: 1 1 auto;
+}
+.session-note {
+  flex: 0 1 auto;
+  max-width: 40%;
+  color: var(--muted);
+}
+.session-date {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sessions button {
+  flex: 0 0 auto;
+  height: 22px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
 .ctx-link-form {
   display: flex;
   gap: 6px;

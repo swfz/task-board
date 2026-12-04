@@ -7,13 +7,15 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appendContext, parseAppendInput } from './append.ts';
+import { appendContext, attachSession, parseAppendInput, parseSessionAttachInput } from './append.ts';
+import type { SessionInput } from './append.ts';
 import type { BoardState } from './board.ts';
 import { Board, DONE_HISTORY_MAX_DAYS, isBindable } from './board.ts';
 import { ContextStore, ID_RE, InvalidLogError, LOG_ID_RE, LogFormatError, newLogEntry } from './context.ts';
 import { vaultRoot } from './env.ts';
 import { EpicContextStore, EpicExistsError } from './epic-context.ts';
 import { renameEpicEdits } from './epics.ts';
+import { findSessionCwd, InvalidSessionError, SessionFormatError, sessionIdOf } from './sessions.ts';
 import { HistoryService } from './history.ts';
 import { applyLineEdit } from './line-edit.ts';
 import { contextToFollow } from './match.ts';
@@ -42,6 +44,8 @@ const CONFIG = {
   backupDir: env.TASK_BOARD_BACKUP_DIR ?? join(homedir(), 'tmp/task-board'),
   port: Number(env.PORT ?? 48731),
   pollMs: Number(env.POLL_INTERVAL_MS ?? 2000),
+  /** Claude Code のトランスクリプトの置き場所（セッションの cwd を補うときに読む） */
+  claudeProjectsDir: env.CLAUDE_PROJECTS_DIR ?? join(homedir(), '.claude/projects'),
 };
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -55,6 +59,7 @@ const STATIC: Record<string, string> = {
   '/holiday.js': 'holiday.js',
   '/link.js': 'link.js',
   '/link-icons.js': 'link-icons.js',
+  '/session.js': 'session.js',
   '/done.js': 'done.js',
   '/style.css': 'style.css',
   '/favicon.svg': 'favicon.svg',
@@ -280,6 +285,10 @@ const readBody = async (req: IncomingMessage): Promise<Record<string, unknown>> 
   throw new HttpError(400, 'JSON が不正です');
 };
 
+/** セッションの cwd が空なら、トランスクリプトから補う（キューの外で読むだけ。見つからなければ空のまま） */
+const withCwd = async (s: SessionInput): Promise<SessionInput> =>
+  s.cwd ? s : { ...s, cwd: await findSessionCwd(CONFIG.claudeProjectsDir, s.id) };
+
 /** 書き込み → 状態の再構築を 1 つの直列処理で行う */
 const mutate = (fn: () => Promise<unknown>): Promise<BoardState> =>
   board.run(async () => {
@@ -498,7 +507,8 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
     }
     case '/api/context/append': {
       // 節の追記。入力の検証はキューに入る前に行う（400）。応答は追記の結果だけ（状態は次のポーリングで画面に届く）
-      const input = parseAppendInput(body);
+      const parsed = parseAppendInput(body);
+      const input = parsed.session ? { ...parsed, session: await withCwd(parsed.session) } : parsed;
       const result = await board.run(async () => {
         // 書く直前の一覧で対象を解決する（画面が見ていた状態ではなく、ファイルを読み直した状態）
         const state = await board.rebuild();
@@ -507,6 +517,32 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
         return r;
       });
       return json({ result });
+    }
+    case '/api/context/session': {
+      // Claude Code のセッションを紐づける（同じ ID は 1 件にまとめる）。コンテキストが無ければ追記と同じ規則で作る。
+      // 応答は状態と、紐づけの結果（result）
+      const parsed = parseSessionAttachInput(body);
+      const input = { ...parsed, session: await withCwd(parsed.session) };
+      let result: unknown;
+      const s = await board.run(async () => {
+        const state = await board.rebuild();
+        result = await attachSession({ vault, store, epicStore, state, nextId: async () => (await idGenerator())() }, input);
+        return await board.rebuild();
+      });
+      return json({ ...s, result });
+    }
+    case '/api/context/session/delete': {
+      const id = str(body.id, 'id');
+      if (!ID_RE.test(id)) throw new HttpError(400, 'id が不正です');
+      const sessionId = sessionIdOf(body.sessionId);
+      const kind = body.kind ?? 'task';
+      if (kind !== 'task' && kind !== 'epic') throw new HttpError(400, 'kind は task か epic で指定してください');
+      return json(
+        await mutate(async () => {
+          const removed = kind === 'epic' ? await epicStore.removeSession(id, sessionId) : await store.removeSession(id, sessionId);
+          if (!removed) throw new HttpError(404, 'セッションがありません');
+        }),
+      );
     }
     case '/api/task/move': {
       const date = str(body.date, 'date');
@@ -678,9 +714,9 @@ const route = async (req: IncomingMessage): Promise<Reply> => {
 const toReply = (e: unknown): Reply => {
   if (e instanceof HttpError) return json({ error: e.message }, e.status);
   if (e instanceof ConflictError) return json({ error: e.message, conflict: true }, 409);
-  if (e instanceof InvalidInputError || e instanceof InvalidLogError) return json({ error: e.message }, 400);
+  if (e instanceof InvalidInputError || e instanceof InvalidLogError || e instanceof InvalidSessionError) return json({ error: e.message }, 400);
   if (e instanceof EpicExistsError) return json({ error: e.message }, 409);
-  if (e instanceof LogFormatError) return json({ error: e.message }, 422);
+  if (e instanceof LogFormatError || e instanceof SessionFormatError) return json({ error: e.message }, 422);
   if (e instanceof NotFoundError) return json({ error: e.message }, 404);
   console.error('[task-board]', e);
   return json({ error: '内部エラー' }, 500);
