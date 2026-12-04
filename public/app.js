@@ -28,7 +28,7 @@ import {
 } from './order.js';
 import { daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, toggleDueFilter } from './due.js';
 import { doneSummary, weeklyTotals } from './done.js';
-import { appendLink, collectLinks, linkKind, linkTitle, normalizeUrl } from './link.js';
+import { appendLink, collectLinks, extractLinks, linkKind, linkTitle, normalizeUrl, renamableUrls, renameLink } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
 import { LINK_ICONS } from './link-icons.js';
 
@@ -940,30 +940,94 @@ const RefLinks = ({ task, context, ctxDirty, onSave }) => {
         { source: 'Todo', texts: [task.body] },
         { source: 'コンテキスト', texts: [context?.body ?? ''] },
         { source: '作業ログ', texts: (context?.log ?? []).map((l) => l.text) },
-      ]),
+      ], 'コンテキスト'),
     [task.children, task.body, context?.body, context?.log],
   );
   return html`<h2>参照リンク</h2>
     <${ContextLinkForm} context=${context} dirty=${ctxDirty} onSave=${onSave} />
-    <${RefLinkList} links=${links} />`;
+    <${RefLinkList} links=${links} editSource="コンテキスト" context=${context} dirty=${ctxDirty} onSave=${onSave} />`;
 };
 
-/** 参照リンクの一覧（collectLinks の結果）。タスクとエピックの詳細で共通 */
-const RefLinkList = ({ links }) =>
-  links.length
-    ? html`<ul class="ref-links" data-ref-links>
-      ${links.map((l) => {
-        const k = linkKind(l.url);
-        return html`<li key=${l.url}>
-          <a href=${l.url} target="_blank" rel="noopener noreferrer" title=${l.url}>
-            <span class="ref-icon" role="img" title=${k.label} aria-label=${k.label}>${LINK_ICON_NODES[k.kind]}</span>
-            <span class="ref-name">${l.name || linkTitle(l.url)}</span>
-          </a>
-          <span class="ref-src" title=${l.sources.join('・')}>${l.sources.join('・')}</span>
+/**
+ * 参照リンクの一覧（collectLinks の結果）。タスクとエピックの詳細で共通。
+ * editSource（タスクは「コンテキスト」、エピックは「背景・目的」）に書かれたリンクだけ、表示名をその場で直せる。
+ * 直すのはコンテキストの本文（renameLink で書き換えて onSave で保存）。サブ項目・Todo・作業ログ・ほかのタスクのものは直さない。
+ * 本文に未保存の変更があるときは、リンクの追加と同じく直せない。編集中も行の高さは変えない
+ */
+const RefLinkList = ({ links, editSource = null, context = null, dirty = false, onSave = null }) => {
+  const [editing, setEditing] = useState(null);
+  const [name, setName] = useState('');
+  const [sending, setSending] = useState(false);
+  // 編集中のリンクが一覧から消えたら（本文を直した・別のタスクを開いた）閉じる
+  useEffect(() => {
+    if (editing && !links.some((l) => l.url === editing)) setEditing(null);
+  }, [links, editing]);
+  // 直せるのは本文のコードの外に書かれたリンクだけ（コードの中・画像・参照定義は renameLink が変えない）
+  const renamable = useMemo(() => renamableUrls(context?.body), [context?.body]);
+  // 入力欄の初期値は本文側の表示名（無ければ空）。表示中の名前がほかの出どころのものでも、無変更で保存して本文が変わらないように
+  const start = (l) => {
+    setEditing(l.url);
+    setName(extractLinks(context?.body ?? '').find((x) => x.url === l.url && x.name)?.name ?? '');
+  };
+  const cancel = () => setEditing(null);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!editing || dirty || sending || !context) return;
+    const body = renameLink(context.body, editing, name);
+    if (body === null) return;
+    if (body === context.body) return cancel();
+    setSending(true);
+    const ok = await onSave(body, '表示名を変更しました');
+    setSending(false);
+    if (ok) cancel();
+  };
+  if (!links.length) return html`<div class="meta" data-ref-links-none>なし</div>`;
+  return html`<ul class="ref-links" data-ref-links>
+    ${links.map((l) => {
+      const k = linkKind(l.url);
+      const editable = !!editSource && !!onSave && !!context && l.sources.includes(editSource) && renamable.has(l.url);
+      const icon = html`<span class="ref-icon" role="img" title=${k.label} aria-label=${k.label}>${LINK_ICON_NODES[k.kind]}</span>`;
+      if (editing === l.url) {
+        return html`<li key=${l.url} data-ref-editing>
+          <form class="ref-rename" onSubmit=${submit}>
+            ${icon}
+            <input
+              type="text"
+              aria-label="リンクの表示名"
+              placeholder=${l.name ? `表示名（空なら URL のまま。表示中: ${l.name}）` : '表示名（空にすると URL のまま）'}
+              value=${name}
+              ref=${(el) => el && !el.dataset.focused && ((el.dataset.focused = '1'), el.focus(), el.select())}
+              onInput=${(e) => setName(e.currentTarget.value)}
+              onKeyDown=${(e) => e.key === 'Escape' && (e.preventDefault(), cancel())}
+            />
+            <button type="submit" class="primary" disabled=${sending || dirty} title=${dirty ? '未保存の変更があります。保存してから直してください' : 'コンテキストの本文の表示名を書き換えて保存'}>保存</button>
+            <button type="button" onClick=${cancel}>取消</button>
+          </form>
         </li>`;
-      })}
-    </ul>`
-    : html`<div class="meta" data-ref-links-none>なし</div>`;
+      }
+      return html`<li key=${l.url}>
+        <a href=${l.url} target="_blank" rel="noopener noreferrer" title=${l.url}>
+          ${icon}
+          <span class="ref-name">${l.name || linkTitle(l.url)}</span>
+        </a>
+        <span class="ref-src" title=${l.sources.join('・')}>${l.sources.join('・')}</span>
+        ${editable
+          ? html`<button
+            type="button"
+            class="ref-edit"
+            data-ref-edit
+            aria-label="表示名を編集"
+            disabled=${dirty || !!editing}
+            title=${dirty ? '未保存の変更があります。保存してから直してください' : `表示名を編集（${editSource}に書かれたリンク）`}
+            onClick=${() => start(l)}
+          >✎</button>`
+          : editSource
+          ? html`<span class="ref-edit-none" aria-hidden="true"></span>`
+          : null}
+      </li>`;
+    })}
+  </ul>`;
+};
 
 /**
  * 紐づけた Claude Code のセッション（`claude --resume <ID>` で戻るため）。タスクとエピックの詳細で共通。
@@ -1679,7 +1743,7 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, con
           source: taskLabel(s.body),
           texts: [s.body, ...s.children, s.context?.body ?? '', ...(s.context?.log ?? []).map((l) => l.text)],
         })),
-      ]),
+      ], '背景・目的'),
     [context?.body, context?.log, sources],
   );
   const taskLogs = useMemo(
@@ -1720,7 +1784,7 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, con
 
     <h2>参照リンク</h2>
     <${ContextLinkForm} context=${context} dirty=${ctxDirty} onSave=${saveContext} />
-    <${RefLinkList} links=${links} />
+    <${RefLinkList} links=${links} editSource="背景・目的" context=${context} dirty=${ctxDirty} onSave=${saveContext} />
 
     <${SessionSection}
       sessions=${context?.sessions ?? NO_SESSIONS}
