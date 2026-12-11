@@ -112,3 +112,13 @@ export const dueSummary = (tasks, today) => {
   for (const t of tasks ?? []) for (const f of DUE_FILTERS) if (matchesDueFilter(t, f, today)) s[f]++;
   return s;
 };
+
+/**
+ * 一覧の上の「未完了 N」。まだやっていないタスク（完了 x / X と取り消し - を除く）の総数。
+ * dueSummary と同じ母集団（期限の区分に関係なく全部）。完了の長期の推移の「未完了」（src/stats.ts）とも同じ数え方
+ */
+export const openCount = (tasks) => {
+  let n = 0;
+  for (const t of tasks ?? []) if (!t.checked && t.status !== '-') n++;
+  return n;
+};

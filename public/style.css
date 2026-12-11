@@ -347,6 +347,24 @@ button.due-summary-item.active {
 .due-summary-item.overdue {
   color: var(--accent-text);
 }
+/* 左端の「未完了 N」（ボタンではない。押しても絞り込まない）。数はシアン（--link）で、期限の件数と縦の線で区切る */
+.due-summary-item.open-total {
+  flex: none;
+}
+.due-summary-item.open-total .due-summary-count {
+  /* 読み込み前の「–」と 3 桁の数で幅を変えず、右の件数を横に動かさない。3ch は「0」の字の幅で計算され、フォントの組み合わせによっては
+     実際の数字 3 桁（16px の太字で約 28px）より狭くなるので、em で 3 桁より少し広く取る */
+  display: inline-block;
+  min-width: 2em;
+  text-align: right;
+  color: var(--link);
+}
+.due-summary-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--border-strong);
+}
 /* 完了の実績は右端に寄せる。緑は完了の色（--ok） */
 .done-stats {
   margin-left: auto;
@@ -450,10 +468,77 @@ button.due-summary-item.active {
   padding: 0 6px;
   font-size: 14px;
 }
+.dh-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 16px;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dh-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* 完了・追加の凡例はボタン（押すとその棒を隠す・出す）。行の高さ 16px は変えず、隠している系列は打ち消し線と薄い色にする */
+button.dh-key {
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 14px;
+  cursor: pointer;
+}
+button.dh-key:hover {
+  border-color: var(--border-strong);
+}
+/* 凡例の行は高さ 16px で overflow: hidden なので、外側のフォーカス枠は切れる。内側に描く（.tag-row .tag-x と同じ） */
+button.dh-key:focus-visible {
+  outline-offset: -2px;
+}
+button.dh-key.off {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+/* 隠した系列の棒は場所を残したまま見えなくする（週の並びと棒の位置を動かさない）。完了を隠したら週平均の点線も隠す */
+.dh-chart.hide-done .dh-fill.done,
+.dh-chart.hide-done .dh-avg,
+.dh-chart.hide-added .dh-fill.added {
+  visibility: hidden;
+}
+.dh-key::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.dh-key.done::before {
+  background: var(--ok);
+  opacity: 0.75;
+}
+.dh-key.added::before {
+  background: var(--accent-text);
+  opacity: 0.5;
+}
+.dh-key.open::before {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--link);
+}
+/* 上の段・下の段・横軸は、左に縦軸の値（22px）、右に折れ線の最新の値（28px）の余白を取り、週の列をそろえる */
 .dh-chart {
   position: relative;
   height: 110px;
-  margin: 8px 0 0 22px;
+  margin: 8px 28px 0 22px;
   border-bottom: 1px solid var(--border-strong);
 }
 .dh-msg {
@@ -462,14 +547,21 @@ button.due-summary-item.active {
   justify-content: center;
   height: 100%;
 }
-.dh-ymax {
+.dh-ymax,
+.dh-ymin {
   position: absolute;
-  top: -6px;
   right: calc(100% + 6px);
   font-size: 10px;
+  line-height: 12px;
   font-variant-numeric: tabular-nums;
 }
-/* 週平均（7 日そろった週）の点線 */
+.dh-ymax {
+  top: -6px;
+}
+.dh-ymin {
+  bottom: -6px;
+}
+/* 完了の週平均（7 日そろった週）の点線 */
 .dh-avg {
   position: absolute;
   left: 0;
@@ -481,39 +573,110 @@ button.due-summary-item.active {
 .dh-bars {
   display: flex;
   align-items: stretch;
-  gap: 2px;
   height: 100%;
 }
-/* 1 週 = 1 本。当たり判定は列の全高、塗りは件数の高さ */
+/* 1 週 = 1 列に完了と追加の 2 本。列の間は gap ではなく padding で空け、列の中央を (i + 0.5) / 週の数 にそろえる（下の段の点と合わせる）。
+   当たり判定は列の全高、塗りは件数の高さ */
 .dh-bar {
   flex: 1;
   display: flex;
   align-items: flex-end;
+  justify-content: center;
+  gap: 1px;
   min-width: 0;
+  padding: 0 1px;
 }
 .dh-bar:hover {
   background: var(--hover);
 }
 .dh-fill {
-  width: 100%;
-  max-width: 14px;
-  margin: 0 auto;
+  flex: 0 1 12px;
+  min-width: 1px;
   border-radius: 2px 2px 0 0;
+}
+.dh-fill.done {
   background: var(--ok);
   opacity: 0.75;
 }
-.dh-bar.partial .dh-fill {
+/* 追加はピンク（--accent-text）を薄く。完了の緑と見分けられ、ほかの要素より目立たない濃さ */
+.dh-fill.added {
+  background: var(--accent-text);
+  opacity: 0.5;
+}
+.dh-bar.partial .dh-fill.done {
   opacity: 0.4;
 }
-.dh-bar.current .dh-fill,
-.dh-bar:hover .dh-fill {
+.dh-bar.partial .dh-fill.added {
+  opacity: 0.25;
+}
+.dh-bar.current .dh-fill.done,
+.dh-bar:hover .dh-fill.done {
   opacity: 1;
+}
+.dh-bar.current .dh-fill.added {
+  opacity: 0.6;
+}
+.dh-bar:hover .dh-fill.added {
+  opacity: 0.75;
+}
+.dh-sub {
+  height: 16px;
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* 下の段: 各週の終わりの未完了の件数の折れ線。縦軸は期間の最小〜最大を 10 単位で丸めた範囲。枠は読み込み中も同じ高さ */
+.dh-line {
+  position: relative;
+  height: 70px;
+  margin: 6px 28px 0 22px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.dh-line-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.dh-line-svg polyline {
+  fill: none;
+  stroke: var(--link);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+/* 点。当たり判定を広げるため、透明の枠で 12px を取り、中の 6px だけ塗る */
+.dh-dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, 50%);
+  border: 3px solid transparent;
+  border-radius: 50%;
+  background: var(--link);
+  background-clip: content-box;
+  z-index: 1;
+}
+.dh-dot:hover {
+  border-width: 2px;
+}
+/* 最新の値。最後の点の右上（右の 28px の余白）に出す */
+.dh-last {
+  position: absolute;
+  margin: 0 0 2px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+  color: var(--link);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .dh-x {
   display: flex;
-  gap: 2px;
   height: 14px;
-  margin-left: 22px;
+  margin: 0 28px 0 22px;
   font-size: 10px;
   line-height: 14px;
 }
@@ -523,9 +686,10 @@ button.due-summary-item.active {
   overflow: visible;
   white-space: nowrap;
 }
-/* 一覧が狭いときは、期限の件数を優先して、「7日間」→ 完了の棒グラフ →「今日完了」の順に省く（期限なしを足して 5 つになった件数が、2 桁でも 1 行に収まる幅で切り替える）。
-   棒グラフは長期の推移を開く入口なので、既定の一覧の幅（640px 前後）では残す */
-@container task-list (max-width: 689px) {
+/* 一覧が狭いときは、期限の件数を優先して、「7日間」→「今日完了」→ 完了の棒グラフ →「未完了」の順に省く。
+   区切りは、期限の件数・完了の件数が 2 桁、未完了が 3 桁でも 1 行に収まる幅を計測して決めた（README の冒頭の「完了の実績」の項）。
+   棒グラフは長期の推移を開く入口なので、既定の一覧の幅（640px 前後）では「今日完了」を先に省いて残す */
+@container task-list (max-width: 799px) {
   .done-stats [data-done='week'] {
     display: none;
   }
@@ -533,8 +697,13 @@ button.due-summary-item.active {
     gap: 8px;
   }
 }
-@container task-list (max-width: 589px) {
-  .done-bars {
+@container task-list (max-width: 679px) {
+  .done-stats [data-done='today'] {
+    display: none;
+  }
+}
+@container task-list (max-width: 609px) {
+  .done-stats {
     display: none;
   }
   .due-summary {
@@ -544,8 +713,9 @@ button.due-summary-item.active {
     padding: 0 4px;
   }
 }
-@container task-list (max-width: 449px) {
-  .done-stats {
+@container task-list (max-width: 469px) {
+  .due-summary-item.open-total,
+  .due-summary-sep {
     display: none;
   }
   /* 件数が 2 桁でも最小幅（360px）で 1 行に収まるよう、数と間を詰める */

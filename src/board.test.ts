@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { Board } from './board.ts';
 import { ContextStore, newLogEntry } from './context.ts';
 import { Vault } from './vault.ts';
-import { listDir, makeFixture, makeIdFixture, readText, removeDir, writeText } from './testutil.ts';
+import { mkdir } from 'node:fs/promises';
+import { listDir, makeFixture, makeIdFixture, readText, removeDir, tempDir, writeText } from './testutil.ts';
 
 const setup = async () => {
   const f = await makeFixture();
@@ -202,6 +203,34 @@ test('Board: Obsidian 側で ID 付きの行の本文を書き換えても、コ
     const c = await store.get('bbbbbbbbbbb1');
     assert.deepEqual([c?.task, c?.status], ['請求書を確認して返信する', 'done']);
     assert.deepEqual(s.orphans, []);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+test('Board: 完了の推移は、期間の前の 14 日にノートが少なければさらに前のノートから前からあるタスクと未完了を引き継ぐ', async () => {
+  const dir = await tempDir();
+  try {
+    const vault = `${dir}/vault`;
+    await mkdir(`${vault}/daily_note`, { recursive: true });
+    const note = (lines: string[]) => `# note\n\n## Todo\n${lines.join('\n')}\n`;
+    // 期間（7 日: 12-05〜12-11）の 21 日前に最後のノートがあり、その後は長い休み（14 日の遡りには入らない）
+    await writeText(`${vault}/daily_note/2026-11-14.md`, note(['- [ ] 前からある', '- [ ] 前からある 2 [id:: k7m2qx]', '- [x] 済み']));
+    await writeText(`${vault}/daily_note/2026-12-07.md`, note(['- [ ] 前からある', '- [ ] 前からある 2 [id:: k7m2qx]', '- [ ] 新しい']));
+    const board = new Board(new Vault(vault, `${dir}/backup`), new ContextStore(`${dir}/contexts`), 'v', () => '2026-12-11');
+    const s = await board.doneHistory(7);
+    assert.deepEqual(
+      s.days.map((d) => [d.date, d.added, d.open]),
+      [
+        ['2026-12-05', 0, 2],
+        ['2026-12-06', 0, 2],
+        ['2026-12-07', 1, 3],
+        ['2026-12-08', 0, 3],
+        ['2026-12-09', 0, 3],
+        ['2026-12-10', 0, 3],
+        ['2026-12-11', 0, 3],
+      ],
+    );
   } finally {
     await removeDir(dir);
   }
