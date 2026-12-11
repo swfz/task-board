@@ -157,6 +157,12 @@ const api = {
     if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
     return (await res.json()).content;
   },
+  // タスク 1 件の内容（ID で引く）。表示中のノートに無ければサーバーが過去のノートを遡る（エピックの詳細の完了したタスク）
+  async task(id) {
+    const res = await fetch(`/api/task?id=${encodeURIComponent(id)}`, { cache: 'no-store' });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return res.json();
+  },
   async epics() {
     const res = await fetch('/api/epics', { cache: 'no-store' });
     if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
@@ -1445,9 +1451,11 @@ const Timeline = ({ history, error, log, onRemove }) => {
               <span class="tl-date">${it.date}</span>
               <span class="tl-kind">記録</span>
               <span class="tl-text" dangerouslySetInnerHTML=${{ __html: renderInline(it.entry.text) }}></span>
-              <button type="button" class="tl-del" aria-label="作業ログを削除" title="削除" onClick=${() => onRemove(it.entry)}>
-                ×
-              </button>
+              ${onRemove
+                ? html`<button type="button" class="tl-del" aria-label="作業ログを削除" title="削除" onClick=${() => onRemove(it.entry)}>
+                    ×
+                  </button>`
+                : null}
             </li>`
           : html`<li key=${`a:${it.order}`} class=${`tl-item auto ${it.event.type}`} data-tl="auto" data-type=${it.event.type}>
               <span class="tl-date">${it.date}</span>
@@ -1802,7 +1810,7 @@ const EpicRename = ({ name, filtering, actions }) => {
  * 作業ログ（エピックの分とタスクの分をまとめる）を出す。一覧の絞り込みと名前の変更のボタンを置く。
  * context はエピックのコンテキスト（まだ無ければ null。初めて保存したときに作る）。contexts はタスクのコンテキスト（id → コンテキスト）
  */
-const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, context, contexts, actions }) => {
+const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, context, contexts, actions, onPeek }) => {
   const [ctxDirty, setCtxDirty] = useState(false);
   // 表示中のノートの行は名前が一致するものだけ（以前の名前の行は過去のノートにだけ残る。表示中のノートで以前の名前を使っていれば、
   // それは別のエピックとして扱う。進み具合の epicStats・一覧・絞り込みと同じ）
@@ -1867,6 +1875,50 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, con
       ${context?.aliases?.length ? `以前の名前: ${context.aliases.join('、')}` : ''}
     </div>
 
+    <h2>未完了（表示中のノート） <span class="meta">${open.length}</span></h2>
+    ${open.length === 0
+      ? html`<div class="meta">なし</div>`
+      : html`<ul class="epic-task-list" data-epic-open>
+          ${open.map((t) => {
+            const label = dueLabel(t.due, today, false);
+            const cls = t.group === 'overdue' ? ' overdue' : t.group === 'week' ? (isNearDue(t.due, today) ? ' near' : ' soon') : '';
+            return html`<li key=${t.id}>
+              <button type="button" class="epic-task" data-epic-task=${t.id} title=${`${t.body}\nクリックでタスクの詳細を開く（エピックの詳細には「←」で戻れる）`} onClick=${() => onPeek({ kind: 'task', id: t.id, taskId: t.taskId })}>
+                <span class="epic-task-body">${wikiText(stripTags(t.body))}</span>
+                <span class=${`epic-task-due${cls}`}>${label ? label.text : ''}</span>
+              </button>
+            </li>`;
+          })}
+        </ul>`}
+    <h2>完了 <span class="meta">${summary ? completed.length : loaded ? 0 : '–'}</span></h2>
+    <div class="epic-done-box" data-epic-done-box>
+    ${!summary
+      ? html`<div class="meta">${missing ? (loaded ? 'なし' : missing) : '読み込み中…'}</div>`
+      : completed.length === 0
+      ? html`<div class="meta">なし</div>`
+      : html`<ul class="epic-task-list" data-epic-done>
+          ${completed.map((c, i) =>
+            html`<li key=${`${c.taskId ?? ''}\u0000${c.doneDate}\u0000${i}`}>
+              ${c.taskId
+                ? html`<button
+                    type="button"
+                    class="epic-task done"
+                    data-epic-done-task=${c.taskId}
+                    title=${`${c.body}\nクリックでタスクの詳細を開く（読み取り専用。エピックの詳細には「←」で戻れる）`}
+                    onClick=${() => onPeek({ kind: 'past', taskId: c.taskId, body: c.body, doneDate: c.doneDate })}
+                  >
+                    <span class="epic-task-date">${c.doneDate}</span>
+                    <span class="epic-task-body">${wikiText(stripTags(c.body))}</span>
+                  </button>`
+                : html`<div class="epic-task done" title=${`${c.body}\nID が無いので詳細は開けません`}>
+                    <span class="epic-task-date">${c.doneDate}</span>
+                    <span class="epic-task-body">${wikiText(stripTags(c.body))}</span>
+                  </div>`}
+            </li>`
+          )}
+        </ul>`}
+    </div>
+
     <h2>背景・目的</h2>
     <${ContextEditor}
       context=${context}
@@ -1888,40 +1940,113 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, con
       onCopy=${actions.copySession}
     />
 
-    <h2>未完了（表示中のノート） <span class="meta">${open.length}</span></h2>
-    ${open.length === 0
-      ? html`<div class="meta">なし</div>`
-      : html`<ul class="epic-task-list" data-epic-open>
-          ${open.map((t) => {
-            const label = dueLabel(t.due, today, false);
-            const cls = t.group === 'overdue' ? ' overdue' : t.group === 'week' ? (isNearDue(t.due, today) ? ' near' : ' soon') : '';
-            return html`<li key=${t.id}>
-              <button type="button" class="epic-task" data-epic-task=${t.id} title=${`${t.body}\nクリックでタスクの詳細を開く`} onClick=${() => actions.select(t.id)}>
-                <span class="epic-task-body">${wikiText(stripTags(t.body))}</span>
-                <span class=${`epic-task-due${cls}`}>${label ? label.text : ''}</span>
-              </button>
-            </li>`;
-          })}
-        </ul>`}
-    <h2>完了 <span class="meta">${summary ? completed.length : loaded ? 0 : '–'}</span></h2>
-    ${!summary
-      ? html`<div class="meta">${missing ? (loaded ? 'なし' : missing) : '読み込み中…'}</div>`
-      : completed.length === 0
-      ? html`<div class="meta">なし</div>`
-      : html`<ul class="epic-task-list" data-epic-done>
-          ${completed.map((c, i) =>
-            html`<li key=${`${c.taskId ?? ''}\u0000${c.doneDate}\u0000${i}`} class="epic-task done" title=${c.body}>
-              <span class="epic-task-date">${c.doneDate}</span>
-              <span class="epic-task-body">${wikiText(stripTags(c.body))}</span>
-            </li>`
-          )}
-        </ul>`}
-
     <h2>作業ログ</h2>
     <${LogForm} today=${today} onAdd=${addLog} />
     <${EpicTimeline} log=${context?.log} taskLogs=${taskLogs} onRemove=${removeLog} />
   </div>`;
 };
+
+/**
+ * エピックの詳細から開いたタスクの詳細を、エピックの詳細の上に重ねて出す層（右から滑り込む）。
+ * 上端の「← ◆ エピック名」か Esc で閉じると、裏に残したエピックの詳細（スクロール位置・書きかけの背景・目的）に戻る
+ */
+const EpicPeek = ({ epicName, onClose, children }) => html`<div class="epic-peek" data-epic-peek>
+  <button type="button" class="peek-back" data-peek-back title="エピックの詳細に戻る（Esc）" onClick=${onClose}>
+    <span aria-hidden="true">←</span><span class="epic-mark" aria-hidden="true">◆</span><span class="peek-back-name">${epicName}</span>
+  </button>
+  ${children}
+</div>`;
+
+/**
+ * 表示中のノートに無い完了したタスクの詳細（読み取り専用）。`GET /api/task?id=` で過去のノートの行とコンテキストを取る。
+ * 行がもう表示中のノートに無いので、期限・タグ・完了の切り替えなどの書き込みはできない
+ */
+const PastTaskDetail = ({ taskId, body, doneDate, actions }) => {
+  const [detail, setDetail] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    api.task(taskId).then(
+      (r) => alive && setDetail(r),
+      (e) => alive && setError(e.message),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [taskId]);
+  const t = detail?.task ?? null;
+  const ctx = detail?.context ?? null;
+  const links = useMemo(
+    () =>
+      t
+        ? collectLinks([
+          { source: 'サブ項目', texts: t.children },
+          { source: 'Todo', texts: [t.body] },
+          { source: 'コンテキスト', texts: [ctx?.body ?? ''] },
+          { source: '作業ログ', texts: (ctx?.log ?? []).map((l) => l.text) },
+        ], 'コンテキスト')
+        : [],
+    [t, ctx],
+  );
+  const where = t ? `最後に現れたノート ${detail.date} の ${t.line + 1} 行目` : '';
+  return html`<div data-detail="past-task">
+    <h2>タスク <span class="meta">完了・読み取り専用</span></h2>
+    <div class="title-row">
+      <input type="checkbox" checked disabled aria-label="完了" />
+      <span class="title-text" data-title title=${t?.body ?? body}>${stripTags(t?.body ?? body)}</span>
+    </div>
+    <div class="info-row">
+      <div class="meta line-meta">
+        <span class="line-meta-text" title=${where}>完了日 ${doneDate}${where ? ` / ${where}` : ''} / ID ${taskId}</span>
+        <button type="button" class="line-meta-copy" data-copy-task-id title="タスク ID をクリップボードにコピー" onClick=${() => actions.copyTaskId(taskId)}>ID をコピー</button>
+      </div>
+    </div>
+    ${error
+      ? html`<div class="meta" data-past-error>タスクを読み込めません: ${error}</div>`
+      : !t
+      ? html`<div class="meta">読み込み中…</div>`
+      : html`<div class="tag-due">
+          <div class="tag-row">
+            <span class="meta">タグ</span>
+            ${t.tags.length ? html`<${TagChips} tags=${t.tags} onPick=${actions.filterTag} />` : html`<span class="meta tag-none">なし</span>`}
+          </div>
+          <h2>期限</h2>
+          <div class="meta">${t.due ?? 'なし'}</div>
+          <h2>エピック</h2>
+          <div class="meta">${t.epic ?? 'なし'}</div>
+        </div>
+
+        ${t.children.length
+          ? html`<h2>サブ項目</h2>
+            <ul class="children">${t.children.map((c, i) => html`<li key=${i} dangerouslySetInnerHTML=${{ __html: renderInline(c.trim().replace(/^- /, '')) }}></li>`)}</ul>`
+          : html`<div class="sec-none"><h2>サブ項目</h2><div class="meta">なし</div></div>`}
+
+        <h2>参照リンク</h2>
+        <${RefLinkList} links=${links} />
+
+        <h2>セッション</h2>
+        ${ctx?.sessions?.length
+          ? html`<ul class="sessions" data-sessions>
+              ${ctx.sessions.map((x) => html`<li key=${x.id} data-session=${x.id}>
+                <code class="session-id" title=${x.id}>${shortSessionId(x.id)}</code>
+                <span class="session-cwd" title=${x.cwd || '起動したディレクトリは不明'}>${x.cwd ? tildePath(x.cwd) : '（cwd 不明）'}</span>
+                <span class="session-note" title=${x.note}>${x.note}</span>
+                <span class="session-date">${x.date}</span>
+                <button type="button" class="session-copy" title="セッション ID をクリップボードにコピー" onClick=${() => actions.copySession(x)}>コピー</button>
+              </li>`)}
+            </ul>`
+          : html`<div class="meta session-none">なし</div>`}
+
+        <h2>作業ログ</h2>
+        <${Timeline} history=${NO_HISTORY} log=${ctx?.log} />
+
+        <h2>コンテキスト（ローカル）</h2>
+        ${ctx?.body?.trim()
+          ? html`<div class="markdown" data-preview dangerouslySetInnerHTML=${{ __html: renderMarkdown(ctx.body) }}></div>`
+          : html`<div class="meta">なし</div>`}`}
+  </div>`;
+};
+const NO_HISTORY = [];
 
 const OrphanDetail = ({ orphan, context, tasks, actions }) => {
   const [manual, setManual] = useState('');
@@ -3173,6 +3298,54 @@ const App = () => {
       !window.matchMedia(PORTRAIT_MQ).matches
     ) el.scrollIntoView({ block: 'start' });
   }, [selected?.slot]);
+  // エピックの詳細から開いたタスクの詳細。エピックの詳細を裏に残したまま上に重ねる（閉じるとスクロール位置・書きかけの背景・目的ごと戻る）。
+  // 開いたときのエピックの詳細（selected の slot）に結びつけ、別のものを選んだら出さない
+  const [peek, setPeek] = useState(null);
+  const epicSlot = selected?.kind === 'epic' ? selected.slot : null;
+  const peekOpen = !!peek && epicSlot !== null && peek.epicSlot === epicSlot;
+  const peekOpenRef = useRef(false);
+  peekOpenRef.current = peekOpen;
+  // 開く前のスクロール位置（2 カラムは詳細ペインの中、1 カラムはページ）。閉じたときに戻す
+  const peekScroll = useRef(null);
+  const openPeek = useCallback(
+    (p) => {
+      // 押したボタンは裏に隠れるので、閉じたときにフォーカスを戻せるよう覚えておく
+      peekScroll.current = { pane: detailRef.current?.scrollTop ?? 0, win: window.scrollY, focus: document.activeElement };
+      setPeek({ ...p, epicSlot, slot: ++slotRef.current });
+    },
+    [epicSlot],
+  );
+  const closePeek = useCallback(() => setPeek(null), []);
+  const peekPrev = useRef({ open: false, epicSlot: null });
+  useLayoutEffect(() => {
+    const el = detailRef.current;
+    const prev = peekPrev.current;
+    peekPrev.current = { open: peekOpen, epicSlot };
+    if (!el) return;
+    if (peekOpen) {
+      // 重ねた詳細は先頭から見せる。1 カラムでペインの先頭が画面より上にあれば、そこまで戻す
+      el.scrollTop = 0;
+      if (el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
+    } else if (prev.open && prev.epicSlot === epicSlot && peekScroll.current) {
+      el.scrollTop = peekScroll.current.pane;
+      window.scrollTo(window.scrollX, peekScroll.current.win);
+      const f = peekScroll.current.focus;
+      if (f?.isConnected && f !== document.body) f.focus({ preventScroll: true });
+      peekScroll.current = null;
+    }
+  }, [peekOpen, peekOpen ? peek.slot : null]);
+  // 重ねたタスク（表示中のノートの行）。本文を直して id が変わったときは、行の ID（[id:: ]）が同じタスクを出し続ける
+  // （行番号では探さない。上の行の増減で、同じエピックの別のタスクを拾ってしまうため）
+  const peekTask = peekOpen && peek.kind === 'task'
+    ? state?.tasks.find((t) => t.id === peek.id) ?? (peek.taskId ? state?.tasks.find((t) => t.taskId === peek.taskId) : null) ?? null
+    : null;
+  // 重ねた詳細の「エピックを見る」で同じエピックを選んだら、作り直さずに重ねた層を閉じる（裏のエピックの詳細をそのまま見せる）
+  const peekEpicId = peekOpen ? selected.id : null;
+  const peekActions = useMemo(
+    () => (peekEpicId === null ? actions : { ...actions, selectEpic: (n) => (n === peekEpicId ? setPeek(null) : actions.selectEpic(n)) }),
+    [actions, peekEpicId],
+  );
+  const peekHistoryId = peekTask?.taskId && state.tasks.find((t) => t.taskId === peekTask.taskId) === peekTask ? peekTask.taskId : null;
   // 一覧のスクロール位置を、縦横の切り替えで引き継ぐ（横長では window、縦長では一覧ペインがスクロールする）。
   // 切り替えの直後はレイアウトが先に変わって位置が 0 に丸められるので、今の向きでスクロールする側の値だけを覚えておく
   const listScrollRef = useRef(0);
@@ -3222,6 +3395,11 @@ const App = () => {
       // 重ねて開いたエピック一覧があれば、まずそれを閉じる（フォーカスは ◆ に戻る）
       if (overlayOpenRef.current) {
         setEpicOverlay(false);
+        return;
+      }
+      // エピックの詳細に重ねたタスクの詳細があれば、閉じてエピックの詳細に戻る
+      if (peekOpenRef.current) {
+        setPeek(null);
         return;
       }
       if (selRef.current.picked.length > 1) setPicked([]);
@@ -3458,7 +3636,7 @@ const App = () => {
             epicNames=${epicNames}
           />`
           : selected?.kind === 'epic'
-          ? html`<${EpicDetail}
+          ? html`<div class="epic-under" style=${peekOpen ? 'display: none' : ''}><${EpicDetail}
             key=${selected.slot}
             name=${selected.id}
             summary=${epicSummaries.get(selected.id) ?? null}
@@ -3470,7 +3648,26 @@ const App = () => {
             context=${epicContextByName.get(selected.id) ?? null}
             contexts=${state?.contexts}
             actions=${actions}
-          />`
+            onPeek=${openPeek}
+          /></div>
+          ${!peekOpen
+            ? null
+            : html`<${EpicPeek} epicName=${selected.id} onClose=${closePeek}>
+                ${peek.kind === 'past'
+                  ? html`<${PastTaskDetail} key=${peek.slot} taskId=${peek.taskId} body=${peek.body} doneDate=${peek.doneDate} actions=${actions} />`
+                  : peekTask && note
+                  ? html`<${TaskDetail}
+                      key=${peek.slot}
+                      task=${peekTask}
+                      historyId=${peekHistoryId}
+                      context=${peekTask.contextId ? state.contexts[peekTask.contextId] : null}
+                      note=${note}
+                      today=${state.today}
+                      actions=${peekActions}
+                      epicNames=${epicNames}
+                    />`
+                  : html`<div class="meta" data-peek-missing>このタスクは表示中のノートにありません（削除されたか、別の行に変わりました）</div>`}
+              <//>`}`
           : selectedOrphan
           ? html`<${OrphanDetail}
             key=${selectedOrphan.id}

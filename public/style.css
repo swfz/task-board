@@ -2509,6 +2509,50 @@ button.epic-task:hover {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+/* エピックの詳細の完了したタスク。/api/epics から後で届き、件数も増えていくので、高さを固定（5 行分）して中でスクロールする。
+   届く前・0 件でも同じ高さを取り、下の背景・目的を押し動かさない */
+.epic-done-box {
+  height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 完了したタスクのうち ID が無く詳細を開けない行（押せない） */
+div.epic-task.done {
+  cursor: default;
+}
+/* エピックの詳細から開いたタスクの詳細（エピックの詳細の上に重ねる層）。右から滑り込む */
+.epic-peek {
+  animation: peek-in 0.16s ease-out;
+}
+@keyframes peek-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .epic-peek {
+    animation: none;
+  }
+}
+.peek-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  margin-bottom: 8px;
+}
+.peek-back-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* エピック別の表示の見出しの名前は、押すとエピックの詳細を開くボタン（見た目は見出しの文字のまま） */
 button.epic-title-name {
   height: auto;
