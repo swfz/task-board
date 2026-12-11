@@ -23,9 +23,9 @@ test('listDates / findLatest: YYYY-MM-DD.md だけを拾い、今日以前で To
       '2026-11-27',
       '2026-11-28',
       '2026-11-30',
-      '2026-12-05',
+      '2099-12-31',
     ]);
-    // 11-30 は Todo が空、12-05 は未来なので 11-28
+    // 11-30 は Todo が空、2099-12-31 は未来なので 11-28（未来のノートは、テストを実行する日によらず未来になるよう先の日付にしている）
     assert.deepEqual(await vault.findLatest('2026-11-30'), '2026-11-28');
     assert.deepEqual(await vault.findLatest('2026-11-27'), '2026-11-27');
     assert.deepEqual(await vault.findLatest('2026-11-01'), null);
