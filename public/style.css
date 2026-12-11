@@ -1445,7 +1445,9 @@ select {
   height: 38px;
 }
 .view-switch button {
+  flex: none;
   height: 30px;
+  white-space: nowrap;
 }
 .view-switch button.active {
   background: var(--accent-weak);
@@ -2091,6 +2093,18 @@ body.row-dragging * {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* 追加日での絞り込み。表示の切り替えボタンの行に常に出しておく（出し入れで周りを動かさない）。絞り込み中は色を付ける */
+.view-switch select.added-filter {
+  height: 30px;
+  flex: 0 1 auto;
+  min-width: 32px;
+  max-width: 150px;
+  margin-left: 4px;
+}
+.view-switch select.added-filter.active {
+  background: var(--accent-weak);
+  border-color: var(--accent);
 }
 /* 絞り込み中のエピック。表示の切り替えボタンの行の右端に、その行の高さの中で出す（出し入れで周りを動かさない） */
 .epic-filter-slot {

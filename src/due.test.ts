@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  addedWithin,
   daysBetween,
   dueLabel,
   dueSummary,
@@ -177,4 +178,18 @@ test('openCount: 完了・取り消しを除いた全タスクの数（期限の
   assert.equal(openCount([t(' '), t('/', '2026-11-01'), t('x'), t('X'), t('-'), t(' ', '2027-03-01'), t('>')]), 4);
   assert.equal(openCount([]), 0);
   assert.equal(openCount(null), 0);
+});
+
+test('addedWithin: 今日から days 日前までに追加されたものだけ。分からないもの・打ち切ったものは入れない', () => {
+  const a = (addedDate: string, truncated = false) => ({ addedDate, truncated });
+  const T = '2026-12-11';
+  assert.equal(addedWithin(a('2026-12-11'), T, 0), true);
+  assert.equal(addedWithin(a('2026-12-10'), T, 0), false);
+  assert.equal(addedWithin(a('2026-12-09'), T, 2), true);
+  assert.equal(addedWithin(a('2026-12-08'), T, 2), false);
+  assert.equal(addedWithin(a('2026-12-12'), T, 2), false); // 未来の日付は入れない
+  assert.equal(addedWithin(a('2026-12-11', true), T, 7), false);
+  assert.equal(addedWithin(null, T, 7), false);
+  assert.equal(addedWithin(undefined, T, null), true);
+  assert.equal(addedWithin(a('2020-01-01', true), T, null), true);
 });
