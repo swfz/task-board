@@ -26,7 +26,7 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
-import { daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, openCount, toggleDueFilter } from './due.js';
+import { ADDED_WITHIN_OPTIONS, addedWithin, daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, openCount, toggleDueFilter } from './due.js';
 import { doneSummary, openTrend, weeklyAverages, weeklyTotals } from './done.js';
 import { appendLink, collectLinks, extractLinks, linkKind, linkTitle, normalizeUrl, renamableUrls, renameLink } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
@@ -2457,6 +2457,8 @@ const App = () => {
   }, [version]);
   // 一覧の行のエピックのチップを押して選んだエピック（1 つ）。検索・件数の絞り込みと同時に効く
   const [epicFilter, setEpicFilter] = useState(null);
+  // 追加日での絞り込み（今日から何日前までに追加されたものを出すか。null は絞り込まない）。検索・件数・エピックの絞り込みと同時に効く
+  const [addedDays, setAddedDays] = useState(null);
   // 一覧と左のエピック一覧をまとめた列（幅の仕切り・縦長の高さの仕切りはこの列の大きさで測る）
   const colRef = useRef(null);
   // 列が狭い（EPIC_OVERLAY_W 未満。CSS の @container epic-col と同じ区切り）ときは、エピック一覧を一覧の上に重ねて開く。
@@ -3076,13 +3078,15 @@ const App = () => {
   const filtered = useMemo(() => {
     if (!state) return [];
     const q = query.trim().toLowerCase();
-    if (!q && dueFilter.length === 0 && !epicFilter) return state.tasks;
+    if (!q && dueFilter.length === 0 && !epicFilter && addedDays === null) return state.tasks;
     return state.tasks.filter((t) =>
       (!epicFilter || t.epic === epicFilter) &&
+      // 追加日がまだ届いていないあいだは絞り込まない（一覧を空にしない）。届いた一覧に無い行は、取り直す前に追加したばかりの行なので今日の追加として扱う
+      (addedDays === null || !added || addedWithin(added[t.id] ?? { addedDate: state.today }, state.today, addedDays)) &&
       (dueFilter.length === 0 || matchesAnyDueFilter(t, dueFilter, state.today)) &&
       (!q || [t.body, ...t.children, ...t.tags.map((x) => `#${x}`)].some((s) => s.toLowerCase().includes(q)))
     );
-  }, [state?.tasks, state?.today, query, dueFilter, epicFilter]);
+  }, [state?.tasks, state?.today, query, dueFilter, epicFilter, added, addedDays]);
 
   const epicContextByName = useMemo(() => new Map((state?.epicContexts ?? []).map((c) => [c.name, c])), [state?.epicContexts]);
   const epicSummaries = useMemo(() => new Map((epics ?? []).map((e) => [e.name, e])), [epics]);
@@ -3150,7 +3154,7 @@ const App = () => {
     : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
   selRef.current = { picked: pickedIds, visible: visible.map((t) => t.id), primaryId: selectedTask?.id ?? null };
   // 並べ替えはノート順の表示で、検索欄が空で件数の絞り込みも無いときだけ
-  const movable = view === 'note' && query.trim() === '' && dueFilter.length === 0 && !epicFilter && !!state?.note;
+  const movable = view === 'note' && query.trim() === '' && dueFilter.length === 0 && !epicFilter && addedDays === null && !!state?.note;
   // 別のタスクを選んだら詳細ペインの中を先頭に戻す。1 カラム（スマホ幅）では詳細ペインまでスクロールする
   const detailRef = useRef(null);
   useEffect(() => {
@@ -3313,6 +3317,16 @@ const App = () => {
               ${v.label}
             </button>`
           )}
+          <select
+            class=${`added-filter${addedDays === null ? '' : ' active'}`}
+            data-added-filter
+            aria-label="追加日で絞り込む"
+            title="追加日（そのタスクが初めてノートに現れた日）で絞り込む"
+            value=${addedDays === null ? '' : String(addedDays)}
+            onChange=${(e) => setAddedDays(e.currentTarget.value === '' ? null : Number(e.currentTarget.value))}
+          >
+            ${ADDED_WITHIN_OPTIONS.map((o) => html`<option key=${o.label} value=${o.days === null ? '' : String(o.days)}>${o.label}</option>`)}
+          </select>
           <span class="epic-filter-slot">
             ${epicFilter
               ? html`<button

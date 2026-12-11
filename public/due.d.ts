@@ -35,3 +35,9 @@ export declare const dueSummary: (
   today: string,
 ) => DueSummary;
 export declare const openCount: (tasks: { checked: boolean; status: string }[] | null | undefined) => number;
+export declare const ADDED_WITHIN_OPTIONS: { days: number | null; label: string }[];
+export declare const addedWithin: (
+  added: { addedDate: string; truncated?: boolean } | null | undefined,
+  today: string,
+  days: number | null,
+) => boolean;

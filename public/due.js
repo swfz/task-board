@@ -122,3 +122,24 @@ export const openCount = (tasks) => {
   for (const t of tasks ?? []) if (!t.checked && t.status !== '-') n++;
   return n;
 };
+
+/** 追加日で絞り込むときの選択肢。days は「今日から何日前までに追加されたものを出すか」（0 は今日だけ）。null は絞り込まない */
+export const ADDED_WITHIN_OPTIONS = [
+  { days: null, label: '追加日: すべて' },
+  { days: 0, label: '追加日: 今日' },
+  { days: 1, label: '追加日: 1日前まで' },
+  { days: 2, label: '追加日: 2日前まで' },
+  { days: 3, label: '追加日: 3日前まで' },
+  { days: 7, label: '追加日: 7日前まで' },
+];
+
+/**
+ * 追加日（YYYY-MM-DD）が今日から days 日前までに入るか。days が null なら常に true（絞り込まない）。
+ * 追加日が分からないもの・遡る上限で打ち切ったもの（truncated。本当の追加日はもっと前かもしれない）は入れない
+ */
+export const addedWithin = (added, today, days) => {
+  if (days === null) return true;
+  if (!added || added.truncated) return false;
+  const n = daysBetween(added.addedDate, today);
+  return Number.isFinite(n) && n >= 0 && n <= days;
+};
