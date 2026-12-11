@@ -3115,6 +3115,8 @@ const App = () => {
   const grouped = useMemo(() => {
     const g = { overdue: [], week: [], later: [], none: [], done: [] };
     for (const t of filtered) (t.checked ? g.done : g[t.group]).push(t);
+    // 今週は期限の近い順に並べる（同じ期限はノートの順のまま。sort は安定）
+    g.week.sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
     return g;
   }, [filtered]);
 
