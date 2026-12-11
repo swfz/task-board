@@ -2388,9 +2388,13 @@ const App = () => {
   const [dueFilter, setDueFilter] = useState([]);
   const toggleDueFilterKey = useCallback((k) => setDueFilter((prev) => toggleDueFilter(prev, k)), []);
   const [view, setViewState] = useState(loadView);
+  // この画面で完了にしたタスクの id。期限別の表示では、完了の折りたたみへ移さず元のグループに残す（押した行が目の前から消えないように）。
+  // 表示を切り替えるか読み込み直すまで残す（id は完了の印を含まないので、完了にしても変わらない）
+  const [keptDone, setKeptDone] = useState(() => new Set());
   const setView = useCallback((v) => {
     setViewState(v);
     saveView(v);
+    setKeptDone((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -2777,9 +2781,11 @@ const App = () => {
         setPicked([]);
         setSelected({ kind: 'orphan', id, line: -1, slot: ++slotRef.current });
       },
-      toggle: (task) =>
-        idle() &&
-        run(() => api.post('/api/task/toggle', { ...target(task), checked: !task.checked }), task.checked ? '未完了に戻しました' : '完了にしました'),
+      toggle: (task) => {
+        if (!idle()) return false;
+        if (!task.checked) setKeptDone((prev) => (prev.has(task.id) ? prev : new Set(prev).add(task.id)));
+        return run(() => api.post('/api/task/toggle', { ...target(task), checked: !task.checked }), task.checked ? '未完了に戻しました' : '完了にしました');
+      },
       // 詳細の「削除」・行の削除ボタン・1 件選択中の Delete キー
       remove: async (task) => {
         if (!idle()) return false;
@@ -3118,11 +3124,11 @@ const App = () => {
 
   const grouped = useMemo(() => {
     const g = { overdue: [], week: [], later: [], none: [], done: [] };
-    for (const t of filtered) (t.checked ? g.done : g[t.group]).push(t);
+    for (const t of filtered) (t.checked && !keptDone.has(t.id) ? g.done : g[t.group]).push(t);
     // 今週は期限の近い順に並べる（同じ期限はノートの順のまま。sort は安定）
     g.week.sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
     return g;
-  }, [filtered]);
+  }, [filtered, keptDone]);
 
   // Obsidian 側で本文が変わって id が変わったときは、同じ行のタスクを選んだままにする
   const selectedTask = selected?.kind === 'task'
