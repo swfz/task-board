@@ -34,3 +34,4 @@ export declare const dueSummary: (
   tasks: { due: string | null; group: string; checked: boolean; status: string }[] | null | undefined,
   today: string,
 ) => DueSummary;
+export declare const openCount: (tasks: { checked: boolean; status: string }[] | null | undefined) => number;

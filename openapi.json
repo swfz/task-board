@@ -112,9 +112,15 @@
     },
     "/api/done": {
       "get": {
-        "summary": "完了の推移",
+        "summary": "完了・追加・未完了の推移",
+        "description": "今日を含む直近 days 日の、日ごとの完了・追加・未完了の件数（一覧の上の件数の行と同じ数え方。src/stats.ts の doneStats）。\n\n- count: その日に初めて完了 [x] で現れたタスクの数\n- added: その日にデイリーノートへ初めて現れたタスクの数（状態は問わない）。同じタスクは行の ID で見分け、ID の無い行は本文で見分ける。中身のあるノートで 7 件続けて無かったものは、次に現れたとき別のタスクとして数える\n- open: その日の終わりの未完了の行の数（完了・取り消しを除くトップレベルの行）。行の無いノート・ノートの無い日は前の値を引き継ぐ。前に中身のあるノートが無ければ null\n\n期間の前に完了済みのもの・前からあるタスクを数えないよう、期間の 14 日前（ノートが 10 件に満たなければさらに前の 10 件）から読む",
         "parameters": [{ "name": "days", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 7, "maximum": 400, "default": 91 } }],
-        "responses": { "200": { "description": "日ごとの完了数" } }
+        "responses": {
+          "200": {
+            "description": "日ごとの完了・追加・未完了の件数",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DoneStats" } } }
+          }
+        }
       }
     },
     "/api/note": {
@@ -528,6 +534,28 @@
         "type": "object",
         "properties": { "id": { "type": "string" }, "date": { "type": "string" }, "text": { "type": "string" }, "created": { "type": "string" } }
       },
+      "DoneStats": {
+        "type": "object",
+        "description": "日ごとの完了・追加・未完了の件数（src/stats.ts の doneStats）",
+        "properties": {
+          "days": {
+            "type": "array",
+            "description": "古い順。今日を含む直近の日数分",
+            "items": {
+              "type": "object",
+              "required": ["date", "count", "added", "open"],
+              "properties": {
+                "date": { "type": "string", "description": "YYYY-MM-DD" },
+                "count": { "type": "integer", "description": "その日に完了にした件数" },
+                "added": { "type": "integer", "description": "その日に初めてノートへ現れたタスクの件数" },
+                "open": { "type": ["integer", "null"], "description": "その日の終わりの未完了の件数。前に中身のあるノートが無ければ null" }
+              }
+            }
+          },
+          "today": { "type": "integer", "description": "今日完了にした件数" },
+          "week": { "type": "integer", "description": "今日を含む直近 7 日の完了の件数" }
+        }
+      },
       "BoardState": {
         "type": "object",
         "description": "画面の状態（主なフィールドだけ）",
@@ -576,7 +604,8 @@
               }
             }
           },
-          "orphans": { "type": "array", "description": "未紐付けのコンテキスト" }
+          "orphans": { "type": "array", "description": "未紐付けのコンテキスト" },
+          "done": { "$ref": "#/components/schemas/DoneStats", "description": "直近 14 日の完了・追加・未完了（GET /api/done?days=14 と同じ形）" }
         }
       }
     }

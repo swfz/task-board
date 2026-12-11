@@ -26,8 +26,8 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
-import { daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, toggleDueFilter } from './due.js';
-import { doneSummary, weeklyTotals } from './done.js';
+import { daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, openCount, toggleDueFilter } from './due.js';
+import { doneSummary, openTrend, weeklyAverages, weeklyTotals } from './done.js';
 import { appendLink, collectLinks, extractLinks, linkKind, linkTitle, normalizeUrl, renamableUrls, renameLink } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
 import { LINK_ICONS } from './link-icons.js';
@@ -694,7 +694,7 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions, added })
   </section>`;
 
 /**
- * 一覧の一番上の件数（まだやっていないタスクの、期限を過ぎた数・今日が期限の数・明日が期限の数・7 日以内（今日・明日を含む）の数）。
+ * 一覧の一番上の件数（左端にまだやっていないタスクの総数、続けて期限を過ぎた数・今日が期限の数・明日が期限の数・7 日以内（今日・明日を含む）の数）。
  * 読み込み前も同じ高さの枠を取り、数は「–」にする（後から届いても下の要素を動かさない）
  */
 const SUMMARY_ITEMS = [
@@ -746,11 +746,39 @@ const HISTORY_RANGES = [
   { days: 364, label: '1年' },
 ];
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '±0');
+
+/** 下の段（未完了の折れ線）の点と線の位置。x は列の中央（%）、y は縦軸の範囲の中の高さ（%）。値の無い週は null */
+const linePoints = (weeks, trend) =>
+  weeks.map((w, i) =>
+    w.open === null || !trend ? null : { x: ((i + 0.5) / weeks.length) * 100, y: ((w.open - trend.lo) / (trend.hi - trend.lo)) * 100, w },
+  );
+
+/** 値の無い週で線を切る（SVG の座標は viewBox 0 0 100 100。縦は上が 0） */
+const lineSegments = (points) => {
+  const out = [];
+  let cur = [];
+  for (const p of points) {
+    if (p) cur.push(`${p.x.toFixed(2)},${(100 - p.y).toFixed(2)}`);
+    else if (cur.length) (out.push(cur.join(' ')), (cur = []));
+  }
+  if (cur.length) out.push(cur.join(' '));
+  return out;
+};
 
 /**
- * 完了の長期の推移。一覧の上の棒グラフを押すと件数の行の下に開く。週（月曜始まり）ごとの完了数の棒グラフと、期間のまとめ。
- * 開いている間は、件数（state.done）が変わるたびに取り直す。グラフの枠は読み込み中も同じ高さを取る
+ * 完了の長期の推移。一覧の上の棒グラフを押すと件数の行の下に開く。
+ * 上の段は週（月曜始まり）ごとの完了（緑）と追加（ピンク）の対の棒、下の段は各週の終わりの未完了の件数の折れ線（シアン）。横軸の週はそろえる。
+ * 開いている間は、件数（state.done）が変わるたびに取り直す（内容が同じなら前の参照を残し、描き直さない）。
+ * まとめ・凡例・グラフ・横軸の枠は、読み込み中も同じ高さを取る
  */
+/** 長期の推移の上の段の系列（凡例のボタン）。hidden は系列ごとに隠しているか */
+const SERIES = [
+  { key: 'done', label: '完了' },
+  { key: 'added', label: '追加' },
+];
+const NO_HIDDEN = { done: false, added: false };
+
 const DoneHistory = ({ done, onClose }) => {
   const [range, setRange] = useState(HISTORY_RANGES[0].days);
   const [data, setData] = useState(null);
@@ -759,24 +787,34 @@ const DoneHistory = ({ done, onClose }) => {
     let alive = true;
     setError(null);
     api.done(range).then(
-      (d) => alive && (setData(d), setError(null)),
+      (d) => alive && (setData((prev) => (prev && sameJson(prev, d) ? prev : d)), setError(null)),
       (e) => alive && setError(e.message),
     );
     return () => {
       alive = false;
     };
   }, [range, done]);
+  const pickRange = useCallback((e) => setRange(+e.currentTarget.dataset.days), []);
+  // 凡例を押すと、完了・追加の棒をそれぞれ隠す・出す。縦軸の最大は出ている方だけで決める
+  const [hidden, setHidden] = useState(NO_HIDDEN);
+  const toggleSeries = useCallback((e) => {
+    const key = e.currentTarget.dataset.series;
+    setHidden((h) => ({ ...h, [key]: !h[key] }));
+  }, []);
   const days = data?.days.length === range ? data.days : null;
   const weeks = useMemo(() => (days ? weeklyTotals(days) : []), [days]);
   const sum = useMemo(() => (days ? doneSummary(days) : null), [days]);
-  const full = weeks.filter((w) => w.days === 7);
-  const avg = full.length ? full.reduce((n, w) => n + w.count, 0) / full.length : 0;
-  const max = Math.max(1, ...weeks.map((w) => w.count));
+  const avg = useMemo(() => weeklyAverages(weeks), [weeks]);
+  const trend = useMemo(() => openTrend(weeks), [weeks]);
+  const points = useMemo(() => linePoints(weeks, trend), [weeks, trend]);
+  const segments = useMemo(() => lineSegments(points), [points]);
+  const scaleBy = hidden.done && hidden.added ? NO_HIDDEN : hidden;
+  const max = Math.max(1, ...weeks.map((w) => Math.max(scaleBy.done ? 0 : w.count, scaleBy.added ? 0 : w.added)));
+  const lastPoint = points.findLast((p) => p);
+  const trendText = trend ? ` · 未完了 ${trend.first} → ${trend.last} 件（${signed(trend.last - trend.first)}）` : '';
   // 狭い一覧では 1 行に収まらず省略されるので、全文をツールチップにも出す
   const summaryText = sum
-    ? `合計 ${sum.total} 件 · 1 日 ${sum.perDay.toFixed(1)} 件 · 週平均 ${avg.toFixed(1)} 件 · 完了した日 ${sum.activeDays}/${sum.days} 日${
-      sum.best ? ` · 最多 ${md(sum.best.date)} ${sum.best.count} 件` : ''
-    }`
+    ? `完了 ${sum.total} 件 · 追加 ${sum.added} 件 · 週平均 完了 ${avg.done.toFixed(1)} / 追加 ${avg.added.toFixed(1)} 件${trendText}`
     : '';
   return html`<div class="done-history" data-done-history>
     <div class="dh-head">
@@ -785,37 +823,78 @@ const DoneHistory = ({ done, onClose }) => {
           (r) => html`<button
             type="button"
             key=${r.days}
+            data-days=${r.days}
             class=${range === r.days ? 'active' : ''}
             aria-pressed=${range === r.days}
-            onClick=${() => setRange(r.days)}
+            onClick=${pickRange}
           >${r.label}</button>`,
         )}
       </span>
       <button type="button" class="dh-close" aria-label="長期の推移を閉じる" title="閉じる" onClick=${onClose}>×</button>
     </div>
     <div class="dh-summary" data-dh-summary title=${summaryText}>${sum
-        ? html`合計 <strong>${sum.total}</strong> 件 · 1 日 <strong>${sum.perDay.toFixed(1)}</strong> 件 · 週平均${' '}<strong
-            >${avg.toFixed(1)}</strong
-          >${' '}件 · 完了した日 ${sum.activeDays}/${sum.days} 日${sum.best ? ` · 最多 ${md(sum.best.date)} ${sum.best.count} 件` : ''}`
+        ? html`完了 <strong>${sum.total}</strong> 件 · 追加 <strong>${sum.added}</strong> 件 · 週平均 完了${' '}<strong
+            >${avg.done.toFixed(1)}</strong
+          >${' '}/ 追加 <strong>${avg.added.toFixed(1)}</strong> 件${trend
+            ? html` · 未完了 <strong>${trend.first}</strong> → <strong>${trend.last}</strong> 件（${signed(trend.last - trend.first)}）`
+            : null}`
         : ''}</div>
-    <div class="dh-chart" data-dh-chart>
+    <div class="dh-legend">
+      ${SERIES.map(
+        (it) => html`<button
+          type="button"
+          key=${it.key}
+          class=${`dh-key ${it.key}${hidden[it.key] ? ' off' : ''}`}
+          data-series=${it.key}
+          aria-pressed=${!hidden[it.key]}
+          title=${`クリックで${it.label}の棒を${hidden[it.key] ? '出す' : '隠す'}`}
+          onClick=${toggleSeries}
+        >${it.label}</button>`,
+      )}
+      <span class="dh-key open" aria-hidden="true">未完了（週の終わり）</span>
+    </div>
+    <div class=${`dh-chart${hidden.done ? ' hide-done' : ''}${hidden.added ? ' hide-added' : ''}`} data-dh-chart>
       ${error
         ? html`<div class="meta dh-msg">読み込めません: ${error}</div>`
         : !days
         ? html`<div class="meta dh-msg">読み込み中…</div>`
         : html`<span class="dh-ymax" aria-hidden="true">${max}</span>
-          ${avg > 0
-            ? html`<span class="dh-avg" style=${`bottom: ${(avg / max) * 100}%`} title=${`週平均 ${avg.toFixed(1)} 件（7 日そろった週）`}></span>`
+          ${avg.done > 0
+            ? html`<span class="dh-avg" style=${`bottom: ${(avg.done / max) * 100}%`} title=${`完了の週平均 ${avg.done.toFixed(1)} 件（7 日そろった週）`}></span>`
             : null}
           <div class="dh-bars">
             ${weeks.map(
               (w, i) => html`<span
                 key=${w.start}
                 class=${`dh-bar${w.days < 7 ? ' partial' : ''}${i === weeks.length - 1 ? ' current' : ''}`}
-                title=${`${md(w.start)}〜${md(w.end)}${w.days < 7 ? `（${w.days} 日分）` : ''} ${w.count} 件完了`}
-              ><span class="dh-fill" style=${`height: ${w.count ? Math.max(3, (w.count / max) * 100) : 0}%`}></span></span>`,
+                title=${`${md(w.start)}〜${md(w.end)}${w.days < 7 ? `（${w.days} 日分）` : ''} 完了 ${w.count} 件 · 追加 ${w.added} 件`}
+              ><span class="dh-fill done" style=${`height: ${w.count ? Math.max(3, (w.count / max) * 100) : 0}%`}></span
+              ><span class="dh-fill added" style=${`height: ${w.added ? Math.max(3, (w.added / max) * 100) : 0}%`}></span></span>`,
             )}
           </div>`}
+    </div>
+    <div class="dh-sub">未完了の件数（週の終わり）</div>
+    <div class="dh-line" data-dh-line>
+      ${trend
+        ? html`<span class="dh-ymax" aria-hidden="true">${trend.hi}</span>
+          <span class="dh-ymin" aria-hidden="true">${trend.lo}</span>
+          <svg class="dh-line-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            ${segments.map((pts) => html`<polyline key=${pts} points=${pts} vector-effect="non-scaling-stroke" />`)}
+          </svg>
+          ${points.map((p) =>
+            p
+              ? html`<span
+                  key=${p.w.start}
+                  class="dh-dot"
+                  style=${`left: ${p.x}%; bottom: ${p.y}%`}
+                  title=${`${md(p.w.start)}〜${md(p.w.end)} の終わり ${p.w.open} 件`}
+                ></span>`
+              : null,
+          )}
+          ${lastPoint
+            ? html`<span class="dh-last" data-dh-last style=${`left: ${lastPoint.x}%; bottom: ${lastPoint.y}%`}>${lastPoint.w.open}</span>`
+            : null}`
+        : null}
     </div>
     <div class="dh-x" aria-hidden="true">
       ${weeks.map((w, i) => {
@@ -834,10 +913,20 @@ const DoneHistory = ({ done, onClose }) => {
  */
 const DueSummaryBar = ({ tasks, today, done, filter, onToggleFilter }) => {
   const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);
+  const open = useMemo(() => (tasks ? openCount(tasks) : null), [tasks]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const toggleHistory = useCallback(() => setHistoryOpen((o) => !o), []);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   return html`<div class="due-summary" data-due-summary>
+    <span
+      class="due-summary-item open-total"
+      data-open-total
+      title="まだやっていないタスク（完了・取り消しを除く）の総数。期限や検索・絞り込みに関係なく、表示中のノートの全タスクを数える"
+    >
+      <span class="due-summary-label">未完了</span>
+      <span class="due-summary-count">${open ?? '–'}</span>
+    </span>
+    <span class="due-summary-sep" aria-hidden="true"></span>
     ${SUMMARY_ITEMS.map(
       (it) => html`<button
         type="button"

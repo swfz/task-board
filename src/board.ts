@@ -8,9 +8,10 @@ import type { DueGroup } from './todo.ts';
 import type { PastDone } from './match.ts';
 import { reconcile, topCandidates } from './match.ts';
 import { dueGroup, localDate, parseTask, shiftDate, todoBlocks } from './todo.ts';
-import type { Vault } from './vault.ts';
+import type { NoteFile, Vault } from './vault.ts';
 import type { DoneStats } from './stats.ts';
-import { DONE_DAYS, DONE_LOOKBACK_DAYS, doneStats } from './stats.ts';
+import type { NoteTasks } from './stats.ts';
+import { DONE_DAYS, DONE_LOOKBACK_DAYS, DONE_LOOKBACK_NOTES, doneStats } from './stats.ts';
 import { mapLimit } from './pool.ts';
 import type { EpicSummary } from './epics.ts';
 import { epicStats } from './epics.ts';
@@ -160,23 +161,33 @@ export class Board {
     return { keys, ids };
   }
 
+  /** ノートごとの doneStats 用の行（状態・キー・ID）。readNote が同じオブジェクトを返す間（mtime が同じ間）だけ使い回す */
+  private noteTasksCache = new WeakMap<NoteFile, NoteTasks['tasks']>();
+
   /**
-   * 直近 DONE_DAYS 日の完了の件数。それより DONE_LOOKBACK_DAYS 日前から読む（期間の前に完了済みの行を数えないため）。
-   * readNote は mtime が同じ間はキャッシュを返すので、毎回の再構築で読み直しても重くない
+   * 直近 days 日の完了・追加・未完了の件数。それより DONE_LOOKBACK_DAYS 日前から読む（期間の前に完了済みの行・前からあるタスクを数えないため）。
+   * その日数の中のノートが DONE_LOOKBACK_NOTES 件に満たなければ（長い休みの後など）、期間より前のノートを DONE_LOOKBACK_NOTES 件まで足す。
+   * readNote は mtime が同じ間はキャッシュを返し、行のパースも同じ間は使い回すので、毎回の再構築で読み直しても重くない
    */
   private async doneStats(today: string, days = DONE_DAYS): Promise<DoneStats> {
-    const from = shiftDate(today, -(days - 1 + DONE_LOOKBACK_DAYS));
-    const dates = (await this.vault.listDates()).filter((d) => d >= from && d <= today);
+    const from = shiftDate(today, -(days - 1));
+    const lookFrom = shiftDate(from, -DONE_LOOKBACK_DAYS);
+    const all = (await this.vault.listDates()).filter((d) => d <= today);
+    const extra = all.filter((d) => d < from).slice(-DONE_LOOKBACK_NOTES)[0];
+    const start = extra !== undefined && extra < lookFrom ? extra : lookFrom;
+    const dates = all.filter((d) => d >= start);
     // 長い期間（最大 1 年あまり）を読むときに待ちが長くならないよう、同時に数件ずつ読む
     const notes = await mapLimit(dates, DONE_READ_CONCURRENCY, async (d) => {
       const note = await this.vault.readNote(d);
-      return {
-        date: d,
-        tasks: todoBlocks(note.lines).map((b) => {
+      let tasks = this.noteTasksCache.get(note);
+      if (!tasks) {
+        tasks = todoBlocks(note.lines).map((b) => {
           const t = parseTask(b.raw);
           return { status: t.status, key: t.key, taskId: t.taskId };
-        }),
-      };
+        });
+        this.noteTasksCache.set(note, tasks);
+      }
+      return { date: d, tasks };
     });
     return doneStats(notes, today, days);
   }

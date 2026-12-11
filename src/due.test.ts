@@ -4,6 +4,7 @@ import {
   daysBetween,
   dueLabel,
   dueSummary,
+  openCount,
   isNearDue,
   tomorrowSpan,
   matchesAnyDueFilter,
@@ -169,4 +170,11 @@ test('tomorrowSpan / 明日の区分: 祝日もとばして翌営業日まで', 
   const days = ['2026-07-17', '2026-07-20', '2026-07-21', '2026-07-22'];
   assert.deepEqual(days.filter((d) => matchesDueFilter(t(d), 'tomorrow', FRI)), ['2026-07-20', '2026-07-21']);
   assert.deepEqual(days.filter((d) => isNearDue(d, FRI)), ['2026-07-17', '2026-07-20', '2026-07-21']);
+});
+
+test('openCount: 完了・取り消しを除いた全タスクの数（期限の区分に関係なく。dueSummary と同じ母集団）', () => {
+  const t = (status: string, due: string | null = null) => ({ due, group: dueGroup(due, TODAY), status, checked: status === 'x' || status === 'X' });
+  assert.equal(openCount([t(' '), t('/', '2026-11-01'), t('x'), t('X'), t('-'), t(' ', '2027-03-01'), t('>')]), 4);
+  assert.equal(openCount([]), 0);
+  assert.equal(openCount(null), 0);
 });
