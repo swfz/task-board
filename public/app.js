@@ -30,6 +30,7 @@ import { ADDED_WITHIN_OPTIONS, addedWithin, daysBetween, dueLabel, dueSummary, i
 import { doneSummary, openTrend, weeklyAverages, weeklyTotals } from './done.js';
 import { appendLink, collectLinks, extractLinks, linkKind, linkTitle, normalizeUrl, renamableUrls, renameLink } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
+import { buildTimeline } from './epic-timeline.js';
 import { LINK_ICONS } from './link-icons.js';
 
 const POLL_MS = 2000;
@@ -165,6 +166,12 @@ const api = {
   },
   async epics() {
     const res = await fetch('/api/epics', { cache: 'no-store' });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return res.json();
+  },
+  // エピックのタイムライン（タスクごとの追加日〜完了日と、変化・作業ログ・セッションの日付）
+  async epicTimeline(name) {
+    const res = await fetch(`/api/epic/timeline?name=${encodeURIComponent(name)}`, { cache: 'no-store' });
     if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
     return res.json();
   },
@@ -1764,6 +1771,104 @@ const EpicTimeline = ({ log, taskLogs, onRemove }) => {
   </div>`;
 };
 
+/** タイムラインの日付の短い表記（MM/DD） */
+const mmdd = (d) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
+
+/** タイムラインの行のホバー（本文と期間・期限） */
+const ganttRowTitle = (r) => {
+  const t = r.task;
+  const span = t.done ? `${t.addedDate ?? '?'} 〜 ${t.doneDate}（完了）` : `${t.addedDate ?? '?'} 〜（未完了）`;
+  const due = t.due ? `\n期限 ${t.due}${r.due?.overdue ? '（期限切れ）' : r.due?.late ? '（期限より後に完了）' : ''}` : '';
+  const more = t.truncated ? '\n追加日はさらに前の可能性あり（遡りを打ち切り）' : '';
+  const hint = t.done ? (t.taskId ? '\nクリックでタスクの詳細を開く（読み取り専用）' : '\nID が無いので詳細は開けません') : '\nクリックでタスクの詳細を開く';
+  return `${t.body}\n${span}${due}${more}${hint}`;
+};
+
+/**
+ * エピックのタイムライン。エピックの各タスクを 1 行の横帯（追加日〜完了日。未完了は今日まで）で出し、帯の上に変化（灰色）と
+ * 作業（作業ログ・セッション。強調色）の印を日ごとにまとめて置く。`/api/epic/timeline` を、エピックの詳細を開いている間、
+ * 状態の version が進んだときだけ取り直す（ポーリングでは取らない。内容が同じなら前の参照を残す）。
+ * 枠の高さは固定で、届く前・0 件・エラーでも同じ高さを取る（下の背景・目的を動かさない）。行を押すと onPeek でタスクの詳細を重ねて開く
+ */
+const EpicGantt = ({ name, version, onPeek }) => {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (version === undefined) return;
+    let alive = true;
+    api.epicTimeline(name).then(
+      (r) => {
+        if (!alive) return;
+        setData((prev) => (prev && sameJson(prev, r) ? prev : r));
+        setError(false);
+      },
+      // 取れなければ前の値のまま。まだ 1 度も取れていなければ「読み込めません」と出す
+      () => alive && setError(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [name, version]);
+  // 名前を変えた直後は前の名前の応答を出さない
+  const current = data?.name === name ? data : null;
+  const view = useMemo(() => buildTimeline(current), [current]);
+  const rowsRef = useRef(null);
+  rowsRef.current = view?.rows ?? null;
+  // 行ごとにハンドラを作らず、1 つのハンドラで押された行を data 属性から引く
+  const onClick = useCallback(
+    (e) => {
+      const el = e.target.closest?.('[data-gantt-row]');
+      if (!el) return;
+      const t = rowsRef.current?.[Number(el.dataset.ganttRow)]?.task;
+      if (!t) return;
+      if (!t.done) onPeek({ kind: 'task', id: t.rowId, taskId: t.taskId });
+      else if (t.taskId) onPeek({ kind: 'past', taskId: t.taskId, body: t.body, doneDate: t.doneDate });
+    },
+    [onPeek],
+  );
+  const count = view ? view.rows.length : null;
+  return html`<div class="gantt" data-epic-gantt>
+    <div class="gantt-head">
+      <span class="gantt-legend meta" aria-hidden="true">
+        <span class="gantt-key"><span class="gantt-mark work"></span>作業</span>
+        <span class="gantt-key"><span class="gantt-mark"></span>変化</span>
+        <span class="gantt-key"><span class="gantt-due"></span>期限</span>
+      </span>
+      <span class="gantt-axis" aria-hidden="true">
+        ${view?.ticks.map((t) => html`<span key=${t.date} class=${`gantt-tick ${t.align}`} style=${`left: ${t.left}%`}>${mmdd(t.date)}</span>`)}
+      </span>
+    </div>
+    <div class="gantt-rows" data-gantt-rows onClick=${onClick}>
+      ${!view
+        ? html`<div class="meta gantt-empty">${error ? 'タイムラインを読み込めません' : '読み込み中…'}</div>`
+        : count === 0
+        ? html`<div class="meta gantt-empty">なし</div>`
+        : view.rows.map((r, i) => {
+            const t = r.task;
+            const cls = `gantt-row${t.done ? ' done' : ''}`;
+            const inner = html`<span class="gantt-label">${taskLabel(t.body)}</span>
+              <span class="gantt-track">
+                <span class="gantt-inner">
+                  <span class=${`gantt-bar${t.done ? ' done' : ''}`} style=${`left: ${r.bar.left}%; width: ${r.bar.width}%`}></span>
+                  ${r.due
+                    ? html`<span
+                        class=${`gantt-due${r.due.overdue ? ' overdue' : r.due.late ? ' late' : ''}${r.due.beyond ? ' beyond' : ''}`}
+                        style=${`left: ${r.due.left}%`}
+                        title=${`期限 ${r.due.date}${r.due.overdue ? '（期限切れ）' : r.due.late ? '（期限より後に完了）' : r.due.beyond ? '（今日より先）' : ''}`}
+                      ></span>`
+                    : null}
+                  ${r.marks.map((m) => html`<span key=${m.date} class=${`gantt-mark${m.work ? ' work' : ''}`} style=${`left: ${m.left}%`} title=${m.title}></span>`)}
+                </span>
+              </span>`;
+            const key = `${t.taskId ?? ''}\u0000${t.key}\u0000${t.done ? t.doneDate : ''}`;
+            return !t.done || t.taskId
+              ? html`<button type="button" key=${key} class=${cls} data-gantt-row=${i} title=${ganttRowTitle(r)}>${inner}</button>`
+              : html`<div key=${key} class=${`${cls} disabled`} title=${ganttRowTitle(r)}>${inner}</div>`;
+          })}
+    </div>
+  </div>`;
+};
+
 /**
  * エピックの名前の変更。表示中のノートの `[epic:: ]` を書き換え、以前の名前はエピックのコンテキストに残す
  * （過去のノートの行は前の名前のまま、進み具合では同じエピックとして数える）。入力中も行の高さは変えない
@@ -1810,7 +1915,7 @@ const EpicRename = ({ name, filtering, actions }) => {
  * 作業ログ（エピックの分とタスクの分をまとめる）を出す。一覧の絞り込みと名前の変更のボタンを置く。
  * context はエピックのコンテキスト（まだ無ければ null。初めて保存したときに作る）。contexts はタスクのコンテキスト（id → コンテキスト）
  */
-const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, context, contexts, actions, onPeek }) => {
+const EpicDetail = ({ name, summary, loaded, error, tasks, today, version, filtering, context, contexts, actions, onPeek }) => {
   const [ctxDirty, setCtxDirty] = useState(false);
   // 表示中のノートの行は名前が一致するものだけ（以前の名前の行は過去のノートにだけ残る。表示中のノートで以前の名前を使っていれば、
   // それは別のエピックとして扱う。進み具合の epicStats・一覧・絞り込みと同じ）
@@ -1918,6 +2023,9 @@ const EpicDetail = ({ name, summary, loaded, error, tasks, today, filtering, con
           )}
         </ul>`}
     </div>
+
+    <h2>タイムライン</h2>
+    <${EpicGantt} name=${name} version=${version} onPeek=${onPeek} />
 
     <h2>背景・目的</h2>
     <${ContextEditor}
@@ -3644,6 +3752,7 @@ const App = () => {
             error=${epicsError}
             tasks=${state?.tasks}
             today=${state?.today}
+            version=${state?.version}
             filtering=${epicFilter === selected.id}
             context=${epicContextByName.get(selected.id) ?? null}
             contexts=${state?.contexts}

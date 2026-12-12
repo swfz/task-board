@@ -187,3 +187,29 @@ test('server: /api/task は ID の形を確かめ、見つからなければ 404
   assert.equal(d.context.id, r.json.result.contextId);
   assert.ok(d.refLinks.some((l: { url: string }) => l.url === 'https://example.com/w'));
 });
+
+test('server: /api/epic/timeline はエピックの対象タスクを進み具合と同じ件数で返す。名前が空なら 400', async () => {
+  assert.equal((await fetch(`${BASE}/api/epic/timeline`)).status, 400);
+  assert.equal((await fetch(`${BASE}/api/epic/timeline?name=${encodeURIComponent(' ')}`)).status, 400);
+  const s = await state();
+  const row = s.tasks.find((t: { body: string }) => t.body.startsWith('本を読む'));
+  const set = await post('/api/task/epic', { date: s.note.date, line: row.line, original: row.raw, epic: '時系列' });
+  assert.equal(set.status, 200);
+  const res = await fetch(`${BASE}/api/epic/timeline?name=${encodeURIComponent('時系列')}`);
+  assert.equal(res.status, 200);
+  const tl = (await res.json()) as Record<string, any>;
+  const epics = ((await (await fetch(`${BASE}/api/epics`)).json()) as Record<string, any>).epics;
+  const summary = epics.find((e: { name: string }) => e.name === '時系列');
+  assert.equal(tl.noteDate, s.note.date);
+  assert.equal(tl.tasks.length, summary.total);
+  const t = tl.tasks[0];
+  assert.equal(t.done, false);
+  assert.equal(t.lastDate, s.note.date);
+  assert.ok(typeof t.addedDate === 'string');
+  // 行の id（重ねて開くときに使う）は、表示中のノートの今の行のもの
+  const now = (await state()).tasks.find((x: { epic: string | null }) => x.epic === '時系列');
+  assert.equal(t.rowId, now.id);
+  // 無いエピックは空
+  const none = (await (await fetch(`${BASE}/api/epic/timeline?name=${encodeURIComponent('無いエピック')}`)).json()) as Record<string, any>;
+  assert.deepEqual(none.tasks, []);
+});

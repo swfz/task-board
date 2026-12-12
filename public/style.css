@@ -2520,6 +2520,178 @@ button.epic-task:hover {
 div.epic-task.done {
   cursor: default;
 }
+/* エピックの詳細のタイムライン（1 タスク 1 行の横帯）。/api/epic/timeline から後で届き件数も増えるので、高さを固定（見出し + 6 行分）して
+   中でスクロールする。届く前・0 件・エラーでも同じ高さを取り、下の背景・目的を押し動かさない。
+   タスク名の列は固定幅、帯の領域は残りの幅に日付を % で描く（狭い幅でも崩れない） */
+.gantt {
+  --gantt-label-w: 112px;
+  --gantt-row-h: 24px;
+  --gantt-pad: 6px; /* 帯の領域の左右の余白（端の日の印を領域の外へはみ出させない） */
+  display: flex;
+  flex-direction: column;
+  height: calc(20px + var(--gantt-row-h) * 6 + 2px);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.gantt-head {
+  flex: none;
+  display: flex;
+  height: 20px;
+  /* 行の領域と同じくスクロールバーの分の溝を取り、行が 7 行以上になってバーが出ても軸と帯の位置をそろえる */
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 20px;
+}
+.gantt-legend {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  width: var(--gantt-label-w);
+  padding-left: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.gantt-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.gantt-key .gantt-mark,
+.gantt-key .gantt-due {
+  position: static;
+  transform: none;
+}
+.gantt-axis {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 var(--gantt-pad);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.gantt-tick {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+.gantt-tick.center {
+  transform: translateX(-50%);
+}
+.gantt-tick.end {
+  transform: translateX(-100%);
+}
+.gantt-rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable; /* バーの有無（行数）で帯の幅を変えない */
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.gantt-empty {
+  padding: 4px 8px;
+}
+.gantt-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: var(--gantt-row-h);
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+button.gantt-row:hover {
+  background: var(--hover);
+}
+.gantt-row.done {
+  color: var(--muted);
+}
+div.gantt-row.disabled {
+  cursor: default;
+}
+.gantt-label {
+  flex: none;
+  width: var(--gantt-label-w);
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gantt-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+}
+.gantt-inner {
+  position: absolute;
+  inset: 0 var(--gantt-pad);
+}
+/* 帯。未完了は強調色の枠と薄い塗り、完了は灰色の塗り。1 日だけでも見えるよう最小幅を取る */
+.gantt-bar {
+  position: absolute;
+  top: 7px;
+  height: 10px;
+  min-width: 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--accent-weak);
+  box-sizing: border-box;
+}
+.gantt-bar.done {
+  border-color: var(--border-strong);
+  background: var(--border);
+}
+/* 日ごとの印（同じ日はまとめて 1 つ）。変化だけの日は灰色、作業（作業ログ・セッション）のある日は強調色 */
+.gantt-mark {
+  position: absolute;
+  top: 8px;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--bg);
+  border-radius: 50%;
+  background: var(--muted);
+  box-sizing: border-box;
+  transform: translateX(-50%);
+}
+.gantt-mark.work {
+  background: var(--link);
+}
+/* 期限の印（縦の線）。期限切れ（未完了）は赤、期限より後に完了は黄、今日より先は右端に寄せて破線 */
+.gantt-due {
+  position: absolute;
+  top: 3px;
+  display: inline-block;
+  width: 2px;
+  height: 18px;
+  background: var(--warn);
+  transform: translateX(-50%);
+}
+.gantt-key .gantt-due {
+  height: 10px;
+}
+.gantt-due.overdue {
+  background: var(--danger);
+}
+.gantt-due.late {
+  background: var(--near);
+}
+.gantt-due.beyond {
+  width: 0;
+  background: transparent;
+  border-left: 2px dashed var(--warn);
+  transform: translateX(-100%);
+}
 /* エピックの詳細から開いたタスクの詳細（エピックの詳細の上に重ねる層）。右から滑り込む */
 .epic-peek {
   animation: peek-in 0.16s ease-out;
