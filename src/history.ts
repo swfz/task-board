@@ -193,7 +193,9 @@ export const indexNote = (blocks: TodoBlock[]): NoteIndex => {
 };
 
 /**
- * ID（無ければキー）ごとに結果を持ち、関係するノートの mtime が変わるまで使い回す
+ * 遡り始めるノートの日付と ID（無ければキー）ごとに結果を持ち、関係するノートの mtime が変わるまで使い回す。
+ * 起点の日付は通常は表示中のノートの日付だが、エピックのタイムラインでは過去のノートの完了タスクを最後に現れたノートから遡る。
+ * 起点ごとに分けて持つので、同じタスクを違う起点で引いても互いに潰し合わない
  */
 export class HistoryService {
   private cache = new Map<string, CacheEntry>();
@@ -294,9 +296,12 @@ export class HistoryService {
     return null;
   }
 
-  /** taskId があれば ID で遡り、ID が見つからないノートでは本文の一致に切り替える。無ければ key の一致だけ */
+  /**
+   * noteDate（遡り始めるノートの日付。その日以前のノートを新しい順に読む）から遡る。
+   * taskId があれば ID で遡り、ID が見つからないノートでは本文の一致に切り替える。無ければ key の一致だけ
+   */
   async get(key: string, noteDate: string, taskId: string | null = null): Promise<TaskHistory> {
-    const cacheKey = taskId ? `id:${taskId}` : `key:${key}`;
+    const cacheKey = `${noteDate}\u0000${taskId ? `id:${taskId}` : `key:${key}`}`;
     const dates = await this.candidates(noteDate);
     const hit = this.cache.get(cacheKey);
     if (hit && hit.result.key === key && (await this.isFresh(hit, noteDate, dates))) return hit.result;

@@ -14,7 +14,10 @@ import { Board, DONE_HISTORY_MAX_DAYS, isBindable } from './board.ts';
 import { ContextStore, ID_RE, InvalidLogError, LOG_ID_RE, LogFormatError, newLogEntry } from './context.ts';
 import { vaultRoot } from './env.ts';
 import { EpicContextStore, EpicExistsError } from './epic-context.ts';
-import { renameEpicEdits } from './epics.ts';
+import type { EpicMembers } from './epics.ts';
+import { renameEpicEdits, summarizeEpics } from './epics.ts';
+import type { EpicTimeline } from './epic-timeline.ts';
+import { epicTimeline } from './epic-timeline.ts';
 import { findSessionCwd, InvalidSessionError, SessionFormatError, sessionIdOf } from './sessions.ts';
 import { HistoryService } from './history.ts';
 import { applyLineEdit } from './line-edit.ts';
@@ -62,6 +65,7 @@ const STATIC: Record<string, string> = {
   '/link-icons.js': 'link-icons.js',
   '/session.js': 'session.js',
   '/done.js': 'done.js',
+  '/epic-timeline.js': 'epic-timeline.js',
   '/style.css': 'style.css',
   '/favicon.svg': 'favicon.svg',
 };
@@ -77,6 +81,10 @@ const store = new ContextStore(CONFIG.contextDir);
 const epicStore = new EpicContextStore(CONFIG.contextDir);
 const board = new Board(vault, store, basename(vault.root), undefined, epicStore);
 const history = new HistoryService(vault);
+/** エピックごとの対象タスク（進み具合とタイムラインで共有する）の、状態の version ごとの計算 */
+let membersCache: { version: number; p: Promise<Map<string, EpicMembers>> } | null = null;
+/** エピックのタイムライン（`/api/epic/timeline`）の、状態の version ごと・エピック名ごとの計算 */
+let timelineCache: { version: number; byName: Map<string, Promise<EpicTimeline>> } | null = null;
 /** エピックの進み具合（`/api/epics`）の、状態の version ごとの計算 */
 let epicsCache: { version: number; p: Promise<{ noteDate: string | null; epics: unknown[] }> } | null = null;
 /** 一覧の追加日（`/api/task/added`）の、状態の version ごとの計算 */
@@ -297,6 +305,16 @@ const mutate = (fn: () => Promise<unknown>): Promise<BoardState> =>
     return await board.rebuild();
   });
 
+/** エピックごとの対象タスク（同じ version への同時のリクエストは計算を共有する。失敗したら次のリクエストで計算し直す） */
+const epicMembersOf = (s: BoardState): Promise<Map<string, EpicMembers>> => {
+  if (membersCache?.version !== s.version) {
+    const p = board.epicMembers(s.note!.date);
+    membersCache = { version: s.version, p };
+    p.catch(() => membersCache?.p === p && (membersCache = null));
+  }
+  return membersCache.p;
+};
+
 const handleGet = async (url: URL): Promise<Reply> => {
   if (url.pathname === '/api/state') {
     const v = Number(url.searchParams.get('v') ?? -1);
@@ -335,11 +353,28 @@ const handleGet = async (url: URL): Promise<Reply> => {
     const s = board.current() ?? (await board.refresh());
     if (!s.note) return json({ noteDate: null, epics: [] });
     if (epicsCache?.version !== s.version) {
-      const p = board.epics(s.note.date).then((epics) => ({ noteDate: s.note!.date, epics }));
+      const p = epicMembersOf(s).then((m) => ({ noteDate: s.note!.date, epics: summarizeEpics(m) }));
       epicsCache = { version: s.version, p };
       p.catch(() => epicsCache?.p === p && (epicsCache = null));
     }
     return json(await epicsCache.p);
+  }
+  if (url.pathname === '/api/epic/timeline') {
+    // エピックの各タスクの追加日〜完了日と、変化・作業ログ・セッションの日付（エピックの詳細のタイムライン）。
+    // 画面はエピックの詳細を開いている間、状態の version が進んだときだけ取り直す。同じ version・同じ名前への同時のリクエストは計算を共有する
+    const name = epicName(url.searchParams.get('name'));
+    const s = board.current() ?? (await board.refresh());
+    if (!s.note) return json({ name, noteDate: null, tasks: [] });
+    if (timelineCache?.version !== s.version) timelineCache = { version: s.version, byName: new Map() };
+    const cache = timelineCache;
+    let p = cache.byName.get(name);
+    if (!p) {
+      const created = epicMembersOf(s).then((members) => epicTimeline({ state: s, history, members }, name));
+      cache.byName.set(name, created);
+      created.catch(() => cache.byName.get(name) === created && cache.byName.delete(name));
+      p = created;
+    }
+    return json(await p);
   }
   if (url.pathname === '/api/done') {
     // 完了の推移。days は 7〜DONE_HISTORY_MAX_DAYS 日（範囲外は丸める）

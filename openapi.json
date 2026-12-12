@@ -108,7 +108,25 @@
       "get": { "summary": "表示中のノートの各行の追加日", "responses": { "200": { "description": "{ noteDate, added }" } } }
     },
     "/api/epics": {
-      "get": { "summary": "エピックごとの進み具合", "responses": { "200": { "description": "{ noteDate, epics }" } } }
+      "get": {
+        "summary": "エピックごとの進み具合",
+        "description": "数え方は src/epics.ts の epicMembers / epicStats。epics[].completed[] は { body, taskId, key, due, doneDate, lastDate }（doneDate は完了の行として続けて現れた一番古いノートの日付、lastDate は一番新しい出現のノートの日付）",
+        "responses": { "200": { "description": "{ noteDate, epics }" } }
+      }
+    },
+    "/api/epic/timeline": {
+      "get": {
+        "summary": "エピックのタイムライン（タスクごとの追加日〜完了日と、変化・作業ログ・セッションの日付）",
+        "description": "対象タスクは /api/epics の進み具合と同じ集合（表示中のノートの未完了 + 過去を含めた完了。以前の名前の行も含む）。\n\n- 未完了は表示中のノートの日付から、完了は一番新しい出現のノート（lastDate）から作業の時系列（/api/task/history と同じ遡り方）で遡る\n- events は status_changed / due_changed / children_changed だけ（added は addedDate として返す）\n- log・sessions はタスクのコンテキスト（表示中の行は照合で紐付いたもの、それ以外は taskId を記録したもの。ID の無い過去の完了は取れない）\n- 並びは未完了（ノートの行順）→ 完了（完了日の新しい順）。画面が追加日の順に並べ直す\n- 状態の version と名前ごとに計算を共有する",
+        "parameters": [{ "name": "name", "in": "query", "required": true, "schema": { "type": "string" }, "description": "エピック名（今の名前）" }],
+        "responses": {
+          "200": {
+            "description": "タイムライン。無いエピックは tasks が空",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EpicTimeline" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" }
+        }
+      }
     },
     "/api/done": {
       "get": {
@@ -429,6 +447,37 @@
       "State": { "description": "書き込み後の新しい状態", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BoardState" } } } }
     },
     "schemas": {
+      "EpicTimeline": {
+        "type": "object",
+        "required": ["name", "noteDate", "tasks"],
+        "properties": {
+          "name": { "type": "string" },
+          "noteDate": { "type": ["string", "null"], "description": "表示中のノートの日付（横軸の右端）" },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["rowId", "taskId", "key", "body", "status", "done", "due", "addedDate", "doneDate", "lastDate", "truncated", "events", "log", "sessions"],
+              "properties": {
+                "rowId": { "type": ["string", "null"], "description": "表示中のノートの行の id（tasks[].id）。過去のノートの完了は null" },
+                "taskId": { "type": ["string", "null"] },
+                "key": { "type": "string" },
+                "body": { "type": "string" },
+                "status": { "type": "string" },
+                "done": { "type": "boolean" },
+                "due": { "type": ["string", "null"] },
+                "addedDate": { "type": ["string", "null"], "description": "遡って見つかった最も古いノートの日付" },
+                "doneDate": { "type": ["string", "null"], "description": "完了日。未完了は null" },
+                "lastDate": { "type": "string", "description": "一番新しい出現のノートの日付（遡りの起点）" },
+                "truncated": { "type": "boolean" },
+                "events": { "type": "array", "items": { "type": "object", "required": ["date", "type"], "properties": { "date": { "type": "string" }, "type": { "enum": ["status_changed", "due_changed", "children_changed"] } } } },
+                "log": { "type": "array", "items": { "type": "object", "required": ["date", "text"], "properties": { "date": { "type": "string" }, "text": { "type": "string" } } } },
+                "sessions": { "type": "array", "items": { "type": "object", "required": ["id", "date", "note"], "properties": { "id": { "type": "string" }, "date": { "type": "string" }, "note": { "type": "string" } } } }
+              }
+            }
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "required": ["error"],

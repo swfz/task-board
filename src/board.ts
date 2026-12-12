@@ -13,8 +13,8 @@ import type { DoneStats } from './stats.ts';
 import type { NoteTasks } from './stats.ts';
 import { DONE_DAYS, DONE_LOOKBACK_DAYS, DONE_LOOKBACK_NOTES, doneStats } from './stats.ts';
 import { mapLimit } from './pool.ts';
-import type { EpicSummary } from './epics.ts';
-import { epicStats } from './epics.ts';
+import type { EpicMembers, EpicSummary } from './epics.ts';
+import { epicMembers, summarizeEpics } from './epics.ts';
 
 /** 画面に渡すセッション一覧。sessions が読めなければ空にして sessionsBroken を立てる（画面は追加・削除を止めて理由を出す） */
 const sessionsView = (c: { sessions?: ClaudeSession[]; sessionsRaw?: string }): { sessions: ClaudeSession[]; sessionsBroken?: true } =>
@@ -198,10 +198,17 @@ export class Board {
   }
 
   /**
-   * エピックごとの進み具合（一覧の「エピック別」の見出し用）。表示中のノートから過去へ最大 EPIC_MAX_NOTES 件を読み、
-   * epicStats（src/epics.ts）で数える。直列キューには入れない（読むだけ）。readNote は mtime が同じ間はキャッシュを返す
+   * エピックごとの進み具合（一覧の「エピック別」の見出し用）。数え方は epicMembers と同じ
    */
   async epics(noteDate: string): Promise<EpicSummary[]> {
+    return summarizeEpics(await this.epicMembers(noteDate));
+  }
+
+  /**
+   * エピックごとの対象タスク（表示中のノートの未完了と、過去を含めた完了）。表示中のノートから過去へ最大 EPIC_MAX_NOTES 件を読み、
+   * epicMembers（src/epics.ts）で集める。直列キューには入れない（読むだけ）。readNote は mtime が同じ間はキャッシュを返す
+   */
+  async epicMembers(noteDate: string): Promise<Map<string, EpicMembers>> {
     const dates = (await this.vault.listDates())
       .filter((d) => d <= noteDate)
       .reverse()
@@ -212,12 +219,12 @@ export class Board {
         date: d,
         tasks: todoBlocks(note.lines).map((b) => {
           const t = parseTask(b.raw);
-          return { status: t.status, key: t.key, taskId: t.taskId, epic: t.epic, due: t.due, body: t.body };
+          return { status: t.status, key: t.key, taskId: t.taskId, epic: t.epic, due: t.due, body: t.body, line: b.line };
         }),
       };
     });
     // 名前を変えたエピックは、過去のノートに残る前の名前の行も今の名前として数える
-    return epicStats(notes, (await this.epicStore?.aliasMap()) ?? new Map());
+    return epicMembers(notes, (await this.epicStore?.aliasMap()) ?? new Map());
   }
 
   /** 直列キューの中から呼ぶこと */

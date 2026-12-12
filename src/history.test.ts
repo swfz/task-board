@@ -277,3 +277,33 @@ test('scan: Todo が 1 件も無いノート（休日など）は、連続で見
   // d10 の後は Todo のあるノートで 7 件続けて見つからず止まる
   assert.deepEqual(r.entries.at(-1)?.date, 'd03');
 });
+
+test('HistoryService.get: 起点の日付ごとにキャッシュを持ち、同じタスクを違う起点で引いても互いに潰し合わない', async () => {
+  const dir = await tempDir();
+  try {
+    const notes = `${dir}/vault/daily_note`;
+    await mkdir(notes, { recursive: true });
+    const day = (i: number) => new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10);
+    // 11-01〜11-03 に「完了したタスク」があり、11-03 で完了。その後 11-04〜11-15 は別のタスクだけ
+    for (let i = 0; i < 15; i++) {
+      const done = i < 2 ? '- [ ] 完了したタスク [id:: dn0001]\n' : i === 2 ? '- [x] 完了したタスク [id:: dn0001]\n' : '';
+      await writeText(`${notes}/${day(i)}.md`, `## Todo\n- [ ] 毎日のタスク\n${done}`);
+    }
+    const h = new HistoryService(new Vault(`${dir}/vault`, `${dir}/backup`));
+    // 表示中のノート（11-15）から遡ると、7 件見つからずに止まって届かない
+    const fromNote = await h.get('完了したタスク', day(14), 'dn0001');
+    assert.deepEqual([fromNote.addedDate, fromNote.found], [null, 0]);
+    // 最後に現れたノート（11-03）から遡れば追加日と完了が取れる
+    const fromLast = await h.get('完了したタスク', day(2), 'dn0001');
+    assert.deepEqual([fromLast.noteDate, fromLast.addedDate, fromLast.found], [day(2), day(0), 3]);
+    assert.deepEqual(fromLast.events.at(-1), { date: day(2), type: 'status_changed', from: ' ', to: 'x' });
+    // どちらの起点の結果もキャッシュに残る（同じ参照を返す）
+    assert.equal(await h.get('完了したタスク', day(14), 'dn0001'), fromNote);
+    assert.equal(await h.get('完了したタスク', day(2), 'dn0001'), fromLast);
+    // 起点より新しいノートが足されても、起点からの結果は使い回す（表示中のノートが進んでも過去の完了タスクを遡り直さない）
+    await writeText(`${notes}/${day(15)}.md`, '## Todo\n- [ ] 毎日のタスク\n');
+    assert.equal(await h.get('完了したタスク', day(2), 'dn0001'), fromLast);
+  } finally {
+    await removeDir(dir);
+  }
+});
