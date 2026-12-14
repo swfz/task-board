@@ -41,3 +41,8 @@ export declare const addedWithin: (
   today: string,
   days: number | null,
 ) => boolean;
+export declare const addedTodayCount: (
+  tasks: { id: string }[] | null | undefined,
+  added: Record<string, { addedDate: string; truncated?: boolean }> | null | undefined,
+  today: string | null | undefined,
+) => number | null;
