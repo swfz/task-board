@@ -26,7 +26,7 @@ import {
   stepBlocks,
   taskAfterRemove,
 } from './order.js';
-import { ADDED_WITHIN_OPTIONS, addedWithin, daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, openCount, toggleDueFilter } from './due.js';
+import { ADDED_WITHIN_OPTIONS, addedTodayCount, addedWithin, daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, openCount, toggleDueFilter } from './due.js';
 import { doneSummary, openTrend, weeklyAverages, weeklyTotals } from './done.js';
 import { appendLink, collectLinks, extractLinks, linkKind, linkTitle, normalizeUrl, renamableUrls, renameLink } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
@@ -561,11 +561,18 @@ const AgeCell = ({ added, truncated, today }) => {
 };
 /** これ以上前に追加されたタスクは、経過日数を少し目立たせる（長く残っているものに気付けるように） */
 const AGE_OLD_DAYS = 14;
+/**
+ * 行に渡す追加日。追加日（added）が届いていて、その行が無い（取り直す前に追加したばかりの）ときは今日とする
+ * （一覧の上の「今日追加」の件数・追加日の絞り込みと同じ扱い）。届く前は null
+ */
+const addedDateOf = (added, id, today) => (added ? (added[id]?.addedDate ?? today) : null);
 
 class TaskRow extends Pure {
   render({ task, today, selected, actions, movable = false, dragging = false, tagOpen = false, added = null, addedTruncated = false }) {
+    // 今日追加したタスクは行の左端の線をシアンにする（選択中はピンクを優先。完了したものも、追加日の「今日」の絞り込みと同じく含める）
+    const addedToday = !!added && !addedTruncated && added === today;
     return html`<div
-      class=${`row${selected ? ' selected' : ''}${task.checked ? ' done' : ''}${dragging ? ' dragging' : ''}`}
+      class=${`row${selected ? ' selected' : ''}${task.checked ? ' done' : ''}${dragging ? ' dragging' : ''}${addedToday ? ' added-today' : ''}`}
       data-task-id=${task.id}
       onMouseDown=${(e) => {
         // Shift+クリックで本文の文字が範囲選択されないようにする（行の中で開いたタグ・期限の入力欄は除く）
@@ -680,7 +687,7 @@ const EpicGroup = ({ name, summary, tasks, state, pickedSet, tagLine, actions, a
         selected=${pickedSet.has(t.id)}
         actions=${actions}
         tagOpen=${tagOpenFor(t, tagLine)}
-        added=${added?.[t.id]?.addedDate ?? null}
+        added=${addedDateOf(added, t.id, state.today)}
         addedTruncated=${!!added?.[t.id]?.truncated}
       />`
     )}
@@ -700,7 +707,7 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions, added })
           selected=${pickedSet.has(t.id)}
           actions=${actions}
           tagOpen=${tagOpenFor(t, tagLine)}
-          added=${added?.[t.id]?.addedDate ?? null}
+          added=${addedDateOf(added, t.id, state.today)}
           addedTruncated=${!!added?.[t.id]?.truncated}
         />`
       )}
@@ -924,9 +931,10 @@ const DoneHistory = ({ done, onClose }) => {
  * 期限の区分の件数はボタンで、押すたびにその区分を絞り込みに足す・外す（複数選べる。選んだ区分のどれかに入るタスクを出す）。
  * filter は選んでいる区分の配列（空なら絞り込まない）
  */
-const DueSummaryBar = ({ tasks, today, done, filter, onToggleFilter }) => {
+const DueSummaryBar = ({ tasks, today, done, filter, onToggleFilter, added, addedToday, onToggleAddedToday }) => {
   const s = useMemo(() => (tasks && today ? dueSummary(tasks, today) : null), [tasks, today]);
   const open = useMemo(() => (tasks ? openCount(tasks) : null), [tasks]);
+  const todayAdded = useMemo(() => addedTodayCount(tasks, added, today), [tasks, added, today]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const toggleHistory = useCallback(() => setHistoryOpen((o) => !o), []);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
@@ -954,6 +962,18 @@ const DueSummaryBar = ({ tasks, today, done, filter, onToggleFilter }) => {
         <span class="due-summary-count">${s ? s[it.key] : '–'}</span>
       </button>`,
     )}
+    <button
+      type="button"
+      class=${`due-summary-item added-today${todayAdded ? ' has' : ''}${addedToday ? ' active' : ''}`}
+      data-summary-added-today
+      aria-pressed=${addedToday}
+      title=${`今日追加したタスク（完了したものも含む）。行の左端のシアンの線も同じもの\nクリックで${addedToday ? '絞り込みを外す' : '今日追加したものだけに絞り込む（追加日の選択欄の「今日」と同じ）'}`}
+      onClick=${onToggleAddedToday}
+    >
+      <span class="due-summary-label">今日追加</span>
+      <span class="added-today-plus" aria-hidden="true">+</span>
+      <span class="due-summary-count">${todayAdded ?? '–'}</span>
+    </button>
     <${DoneStatsView} done=${done} open=${historyOpen} onToggle=${toggleHistory} />
   </div>
   ${historyOpen ? html`<${DoneHistory} done=${done} onClose=${closeHistory} />` : null}`;
@@ -2696,6 +2716,8 @@ const App = () => {
   const [epicFilter, setEpicFilter] = useState(null);
   // 追加日での絞り込み（今日から何日前までに追加されたものを出すか。null は絞り込まない）。検索・件数・エピックの絞り込みと同時に効く
   const [addedDays, setAddedDays] = useState(null);
+  // 一覧の上の「今日追加」を押すと、追加日の絞り込みを「今日」にする（もう一度押すと外す。ほかの日数を選んでいれば「今日」に替える）
+  const toggleAddedToday = useCallback(() => setAddedDays((d) => (d === 0 ? null : 0)), []);
   // 一覧と左のエピック一覧をまとめた列（幅の仕切り・縦長の高さの仕切りはこの列の大きさで測る）
   const colRef = useRef(null);
   // 列が狭い（EPIC_OVERLAY_W 未満。CSS の @container epic-col と同じ区切り）ときは、エピック一覧を一覧の上に重ねて開く。
@@ -3584,7 +3606,16 @@ const App = () => {
         onFilter=${actions.filterEpicFromSide}
       />
       <div class="panel list-panel" data-list ref=${listRef}>
-        <${DueSummaryBar} tasks=${state?.tasks} today=${state?.today} done=${state?.done} filter=${dueFilter} onToggleFilter=${toggleDueFilterKey} />
+        <${DueSummaryBar}
+          tasks=${state?.tasks}
+          today=${state?.today}
+          done=${state?.done}
+          filter=${dueFilter}
+          onToggleFilter=${toggleDueFilterKey}
+          added=${added}
+          addedToday=${addedDays === 0}
+          onToggleAddedToday=${toggleAddedToday}
+        />
         <${AddForm} actions=${actions} disabled=${busy || !note} />
         <div class="view-switch" role="tablist" aria-label="一覧の表示">
           <button
@@ -3656,7 +3687,7 @@ const App = () => {
                     movable=${movable}
                     dragging=${draggingSet.has(t.id)}
                     tagOpen=${tagOpenFor(t, tagLine)}
-                    added=${added?.[t.id]?.addedDate ?? null}
+                    added=${addedDateOf(added, t.id, state.today)}
                     addedTruncated=${!!added?.[t.id]?.truncated}
                   />`
                 )}
@@ -3702,7 +3733,7 @@ const App = () => {
               selected=${pickedSet.has(t.id)}
               actions=${actions}
               tagOpen=${tagOpenFor(t, tagLine)}
-              added=${added?.[t.id]?.addedDate ?? null}
+              added=${addedDateOf(added, t.id, state.today)}
               addedTruncated=${!!added?.[t.id]?.truncated}
             />`
           )}

@@ -686,34 +686,45 @@ button.dh-key.off {
   overflow: visible;
   white-space: nowrap;
 }
-/* 一覧が狭いときは、期限の件数を優先して、「7日間」→「今日完了」→ 完了の棒グラフ →「未完了」の順に省く。
-   区切りは、期限の件数・完了の件数が 2 桁、未完了が 3 桁でも 1 行に収まる幅を計測して決めた（README の冒頭の「完了の実績」の項）。
-   棒グラフは長期の推移を開く入口なので、既定の一覧の幅（640px 前後）では「今日完了」を先に省いて残す */
-@container task-list (max-width: 799px) {
+/* 一覧が狭いときは、期限の件数を優先して、「7日間」→「今日完了」→ 完了の棒グラフ →「未完了」→「今日追加」の順に省く。
+   「今日追加」は、まず「今日追加」の文字を省いて「+2」に縮める（7日間と同時）。絞り込むボタンなので「未完了」より後まで残す。
+   区切りは、期限の件数・完了の件数・今日追加が 2 桁、未完了が 3 桁でも 1 行に収まる幅を計測して決めた（README の冒頭の「完了の実績」の項）。
+   棒グラフは長期の推移を開く入口なので、既定の一覧の幅（640px 前後）では「今日完了」を先に省き、間を詰めて残す */
+@container task-list (max-width: 899px) {
   .done-stats [data-done='week'] {
     display: none;
+  }
+  .due-summary-item.added-today .due-summary-label {
+    display: none;
+  }
+  .due-summary-item.added-today .added-today-plus {
+    display: inline;
+  }
+  .due-summary-item.added-today {
+    gap: 0;
   }
   .due-summary {
     gap: 8px;
   }
 }
-@container task-list (max-width: 679px) {
+@container task-list (max-width: 729px) {
   .done-stats [data-done='today'] {
     display: none;
+  }
+  .due-summary,
+  .done-stats {
+    gap: 4px;
   }
 }
 @container task-list (max-width: 609px) {
   .done-stats {
     display: none;
   }
-  .due-summary {
-    gap: 6px;
-  }
   button.due-summary-item {
     padding: 0 4px;
   }
 }
-@container task-list (max-width: 469px) {
+@container task-list (max-width: 494px) {
   .due-summary-item.open-total,
   .due-summary-sep {
     display: none;
@@ -726,6 +737,12 @@ button.dh-key.off {
     font-size: 14px;
   }
 }
+/* 最小幅に近いときは「今日追加」も省く（今日追加したタスクは行の左端の線で分かり、追加日の選択欄でも絞り込める） */
+@container task-list (max-width: 389px) {
+  .due-summary-item.added-today {
+    display: none;
+  }
+}
 .due-summary-item.soon {
   color: var(--warn);
 }
@@ -735,6 +752,16 @@ button.dh-key.off {
 }
 .due-summary-item.near {
   color: var(--near);
+}
+/* 今日追加したタスクの数。1 件以上なら、行の左端の線と同じシアン（--link）。
+   一覧が狭いときは「今日追加」の文字を省いて「+2」の形に縮める（上の @container の 899px 以下。全文は title に出る） */
+.due-summary-item.added-today.has {
+  color: var(--link);
+}
+.added-today-plus {
+  display: none;
+  font-size: 14px;
+  font-weight: 700;
 }
 .add-form {
   display: flex;
@@ -793,6 +820,9 @@ details.group[open] > summary .group-title > span:first-child::before {
 }
 .row:hover {
   background: var(--hover);
+}
+.row.added-today {
+  border-left-color: var(--link);
 }
 .row.selected {
   background: var(--accent-weak);

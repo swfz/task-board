@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  addedTodayCount,
   addedWithin,
   daysBetween,
   dueLabel,
@@ -192,4 +193,19 @@ test('addedWithin: 今日から days 日前までに追加されたものだけ�
   assert.equal(addedWithin(null, T, 7), false);
   assert.equal(addedWithin(undefined, T, null), true);
   assert.equal(addedWithin(a('2020-01-01', true), T, null), true);
+});
+
+test('addedTodayCount: 今日追加した行を完了も含めて数える。追加日に無い行は今日の追加として数え、届く前は null', () => {
+  const T = '2026-12-11';
+  const tasks = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }];
+  const added = {
+    a: { addedDate: '2026-12-11' },
+    b: { addedDate: '2026-12-10' },
+    c: { addedDate: '2026-12-11', truncated: true },
+    d: { addedDate: '2026-12-11' },
+  };
+  assert.equal(addedTodayCount(tasks, added, T), 3); // a・d と、追加日に無い e
+  assert.equal(addedTodayCount(tasks, null, T), null);
+  assert.equal(addedTodayCount(null, added, T), null);
+  assert.equal(addedTodayCount([], added, T), 0);
 });

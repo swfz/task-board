@@ -143,3 +143,15 @@ export const addedWithin = (added, today, days) => {
   const n = daysBetween(added.addedDate, today);
   return Number.isFinite(n) && n >= 0 && n <= days;
 };
+
+/**
+ * 今日追加したタスクの数（一覧の上の「今日追加」。完了したものも含め、追加日の「今日」の絞り込みで出る行と同じ数）。
+ * added は行の id → { addedDate, truncated }。まだ届いていなければ null を返す。
+ * added に無い行（取り直す前に追加したばかりの行）は、絞り込みと同じく今日の追加として数える
+ */
+export const addedTodayCount = (tasks, added, today) => {
+  if (!tasks || !added || !today) return null;
+  let n = 0;
+  for (const t of tasks) if (addedWithin(added[t.id] ?? { addedDate: today }, today, 0)) n++;
+  return n;
+};
