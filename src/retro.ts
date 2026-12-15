@@ -236,5 +236,5 @@ export const parseRetro = (name: string, text: string): RetroFile => {
 /** 本文末尾の全角括弧の中身（会議名など）。due・ID・blockid は除いて見る。無ければ null */
 export const meetingOf = (body: string): string | null => {
   const m = body.trim().match(/（([^（）]*)）$/);
-  return m && m[1].trim() ? m[1].trim() : null;
+  return m?.[1].trim() ? m[1].trim() : null;
 };

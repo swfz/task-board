@@ -139,13 +139,13 @@ test('Board: ID で紐付け、本文が変わったコンテキストの task �
     assert.equal(s.note?.date, '2026-11-29');
     const byKey = Object.fromEntries(s.tasks.map((t) => [t.key, t]));
     // bbbbbbbbbbb1 は「請求書の確認をする」で記録されていたが、ID（k7m2qx）で今の行に付く
-    assert.equal(byKey['請求書の内容を確認する'].taskId, 'k7m2qx');
-    assert.equal(byKey['請求書の内容を確認する'].contextId, 'bbbbbbbbbbb1');
+    assert.equal(byKey.請求書の内容を確認する.taskId, 'k7m2qx');
+    assert.equal(byKey.請求書の内容を確認する.contextId, 'bbbbbbbbbbb1');
     assert.equal((await store.get('bbbbbbbbbbb1'))?.task, '請求書の内容を確認する');
     // 照合による更新なので updated は進めない
     assert.equal((await store.get('bbbbbbbbbbb1'))?.updated, '2026-11-27T01:00:00.000Z');
     // bbbbbbbbbbb4 は本文の一致で付き、行の ID を記録する
-    assert.equal(byKey['備品を発注する'].contextId, 'bbbbbbbbbbb4');
+    assert.equal(byKey.備品を発注する.contextId, 'bbbbbbbbbbb4');
     assert.equal((await store.get('bbbbbbbbbbb4'))?.taskId, 'b8n3wy');
     // ID の無いタスクは本文の一致のまま
     assert.equal(byKey['IDの無いタスク #home'].contextId, 'bbbbbbbbbbb2');

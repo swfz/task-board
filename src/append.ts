@@ -79,7 +79,7 @@ export const markerComment = (marker: string): string => `${MARKER_PREFIX}${mark
 
 /** 追記する節（末尾は改行 1 つ） */
 export const buildSection = (input: Pick<AppendInput, 'title' | 'body' | 'date' | 'source'>, marker: string): string =>
-  [markerComment(marker), `## ${input.title}（${input.date}）`, input.body, ...(input.source ? [`- 出典: ${input.source}`] : [])].join('\n') + '\n';
+  `${[markerComment(marker), `## ${input.title}（${input.date}）`, input.body, ...(input.source ? [`- 出典: ${input.source}`] : [])].join('\n')}\n`;
 
 /** 今の本文は 1 文字も変えず、空行を挟んで節を足す */
 export const appendSection = (current: string, section: string): string => {

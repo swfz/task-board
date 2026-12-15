@@ -1,6 +1,7 @@
 // タスク・エピックのコンテキストに紐づける Claude Code のセッション（`claude --resume <ID>` で戻るため）。
 // frontmatter の sessions に、作業ログ（log）と同じく 1 行の JSON 配列で持つ。読めなければ元の文字列のまま残し、追加・削除は断る
 
+import type { FileHandle } from 'node:fs/promises';
 import { open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -138,7 +139,7 @@ const readCwd = async (path: string): Promise<string | null> => {
   } catch {
     return null;
   }
-  let fh;
+  let fh: FileHandle;
   try {
     fh = await open(path, 'r');
   } catch {

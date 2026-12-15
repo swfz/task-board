@@ -42,7 +42,7 @@ const EPIC_RE_ALL = /\[epic::\s*([^\]]*?)\s*\]/g;
 const EPIC_RE_G = /\s*\[epic::[^\]]*\]/g;
 const BLOCK_ID_RE = /\s+\^([A-Za-z0-9-]+)\s*$/;
 const LINK_RE = /\[\[([^\]]+?)\]\]/g;
-const TAG_RE = /(?:^|\s)#([^\s#\[\]]+)/g;
+const TAG_RE = /(?:^|\s)#([^\s#[\]]+)/g;
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** `## Todo` 見出しから、次の `#` / `##` 見出しの手前までの範囲 [start, end)。start は見出し行 */
@@ -239,7 +239,7 @@ export const setDueLine = (line: string, due: string | null, newId?: string): st
 };
 
 /** エピック名に使えない文字（欄の区切りの `]`・`[` と改行） */
-const EPIC_BAD_RE = /[\[\]\r\n]/;
+const EPIC_BAD_RE = /[[\]\r\n]/;
 
 /** 入力されたエピック名を検証して前後の空白を落とす。空なら null（外す）。不正なら InvalidInputError */
 export const normalizeEpic = (input: string | null): string | null => {
@@ -282,7 +282,7 @@ export const setEpicLine = (line: string, epic: string | null, newId?: string): 
 };
 
 /** タグ 1 つに使える文字（TAG_RE の本体と同じ。空白・`#`・`[`・`]` を含まない） */
-const TAG_BODY_RE = /^[^\s#\[\]]+$/;
+const TAG_BODY_RE = /^[^\s#[\]]+$/;
 
 /** 入力されたタグを検証して `#` を除いた名前にする。先頭の `#` は 1 つだけ省いてよい。不正なら InvalidInputError */
 export const normalizeTag = (input: string): string => {

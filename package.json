@@ -11,9 +11,11 @@
     "assign-ids": "node --env-file-if-exists=.env src/assign-ids.ts",
     "import-retro": "node --env-file-if-exists=.env src/import-retro.ts",
     "test": "node --test \"src/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "biome lint --error-on-warnings"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@types/node": "26.6.11",
     "typescript": "5.9.3"
   }

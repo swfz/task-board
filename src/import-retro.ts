@@ -20,7 +20,7 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { TaskContext, WorkLogEntry } from './context.ts';
+import type { TaskContext } from './context.ts';
 import type { ActionItem, ExcludedItem, RetroFile, UpdateItem } from './retro.ts';
 import { ContextStore, newId, newLogEntry, parse as parseContext, serialize } from './context.ts';
 import { vaultRoot } from './env.ts';
@@ -46,7 +46,7 @@ export const WINDOW_AFTER_DAYS = 14;
 export const retroKey = (line: string): string =>
   normalizeKey(line)
     .replace(/\[\[[^\]]*\]\]/g, ' ')
-    .replace(/(^|\s)#[^\s#\[\]]+/g, '$1')
+    .replace(/(^|\s)#[^\s#[\]]+/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -212,7 +212,7 @@ export const markerOf = (file: string, no: number): string => `<!-- retro:${file
 
 /** 経緯の節（印を含む） */
 const sectionContent = (end: string, item: ActionItem): string =>
-  [`## 経緯（振り返り ${end}）`, ...item.lines].join('\n') + '\n';
+  `${[`## 経緯（振り返り ${end}）`, ...item.lines].join('\n')}\n`;
 
 export const sectionOf = (file: string, end: string, item: ActionItem): string =>
   `${markerOf(file, item.no)}\n${sectionContent(end, item)}`;

@@ -176,7 +176,7 @@ test('HistoryService: 関係するノートが変わるまで同じ参照を返�
     assert.equal(await h.get(TASK, '2026-11-28'), a);
     // 見つからなかったノート（11-23）にタスクが現れたら計算し直す（見つかったノートが 1 件増える）
     const path = `${f.vault}/daily_note/2026-11-23.md`;
-    await writeText(path, (await readText(path)) + `- [/] ${TASK} [due:: 2026-11-24]\n    - 目次だけ先に決める\n`);
+    await writeText(path, `${await readText(path)}- [/] ${TASK} [due:: 2026-11-24]\n    - 目次だけ先に決める\n`);
     const later = new Date(Date.now() + 5000);
     await utimes(path, later, later);
     const b = await h.get(TASK, '2026-11-28');
@@ -184,7 +184,7 @@ test('HistoryService: 関係するノートが変わるまで同じ参照を返�
     assert.deepEqual(b.found, a.found + 1);
     // 内容に関係しない変更（別タスクの追記）では、計算し直しても前と同じ参照を返す
     const other = `${f.vault}/daily_note/2026-11-26.md`;
-    await writeText(other, (await readText(other)) + '- [ ] 無関係な追記\n');
+    await writeText(other, `${await readText(other)}- [ ] 無関係な追記\n`);
     const later2 = new Date(Date.now() + 10000);
     await utimes(other, later2, later2);
     assert.equal(await h.get(TASK, '2026-11-28'), b);

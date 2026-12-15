@@ -331,11 +331,19 @@ const allBlocks = (lines: string[]) => {
   let inTodo = false;
   let cur: { line: number; original: string; children: string[] } | null = null;
   lines.forEach((l, i) => {
-    if (l === '## Todo') return void (inTodo = true);
+    if (l === '## Todo') {
+      inTodo = true;
+      return;
+    }
     if (!inTodo) return;
-    if (/^#{1,2} /.test(l)) return void (inTodo = false);
-    if (l.startsWith('- [')) out.push((cur = { line: i, original: l, children: [] }));
-    else if (/^[ \t]/.test(l) && l.trim() !== '') cur?.children.push(l);
+    if (/^#{1,2} /.test(l)) {
+      inTodo = false;
+      return;
+    }
+    if (l.startsWith('- [')) {
+      cur = { line: i, original: l, children: [] };
+      out.push(cur);
+    } else if (/^[ \t]/.test(l) && l.trim() !== '') cur?.children.push(l);
     else if (l.trim() !== '') cur = null;
   });
   return out;

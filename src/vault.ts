@@ -490,7 +490,7 @@ export class Vault {
 
   async readVaultNote(rel: string): Promise<string> {
     const abs = this.safePath(rel);
-    if (!abs || !abs.endsWith('.md') || !(await this.isFile(abs))) throw new NotFoundError(`ノートがありません: ${rel}`);
+    if (!abs?.endsWith('.md') || !(await this.isFile(abs))) throw new NotFoundError(`ノートがありません: ${rel}`);
     // 表示用。画面（frontmatter の除去など）は LF 前提なので、CRLF を LF にして返す
     return splitLines(await readFile(abs, 'utf8')).join('\n');
   }

@@ -209,7 +209,7 @@ const wikiText = (s) => s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a
 // Tags are shown as chips, so drop them from the one-line body (same pattern as src/todo.ts TAG_RE)
 const stripTags = (s) =>
   s
-    .replace(/(^|\s)#[^\s#\[\]]+/g, '$1')
+    .replace(/(^|\s)#[^\s#[\]]+/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -664,7 +664,7 @@ class OrphanRow extends Pure {
  * 進み具合は /api/epics から後で届くので、届く前も同じ幅の枠を取る（「–」）
  */
 const EpicGroup = ({ name, summary, tasks, state, pickedSet, tagLine, actions, added }) => {
-  const pct = summary && summary.total ? Math.round((summary.done / summary.total) * 100) : 0;
+  const pct = summary?.total ? Math.round((summary.done / summary.total) * 100) : 0;
   return html`<section data-group="epic" data-epic-group=${name ?? ''}>
     <div class="group-title epic-title">
       ${name
@@ -780,7 +780,10 @@ const lineSegments = (points) => {
   let cur = [];
   for (const p of points) {
     if (p) cur.push(`${p.x.toFixed(2)},${(100 - p.y).toFixed(2)}`);
-    else if (cur.length) (out.push(cur.join(' ')), (cur = []));
+    else if (cur.length) {
+      out.push(cur.join(' '));
+      cur = [];
+    }
   }
   if (cur.length) out.push(cur.join(' '));
   return out;
@@ -807,7 +810,11 @@ const DoneHistory = ({ done, onClose }) => {
     let alive = true;
     setError(null);
     api.done(range).then(
-      (d) => alive && (setData((prev) => (prev && sameJson(prev, d) ? prev : d)), setError(null)),
+      (d) => {
+        if (!alive) return;
+        setData((prev) => (prev && sameJson(prev, d) ? prev : d));
+        setError(null);
+      },
       (e) => alive && setError(e.message),
     );
     return () => {
@@ -1010,7 +1017,11 @@ const LinkNote = ({ link }) => {
     if (!link.path) return;
     let alive = true;
     api.note(link.path).then(
-      (c) => alive && (setContent(c), setError(null)),
+      (c) => {
+        if (!alive) return;
+        setContent(c);
+        setError(null);
+      },
       (e) => alive && setError(e.message),
     );
     return () => {
@@ -1118,9 +1129,18 @@ const RefLinkList = ({ links, editSource = null, context = null, dirty = false, 
               aria-label="リンクの表示名"
               placeholder=${l.name ? `表示名（空なら URL のまま。表示中: ${l.name}）` : '表示名（空にすると URL のまま）'}
               value=${name}
-              ref=${(el) => el && !el.dataset.focused && ((el.dataset.focused = '1'), el.focus(), el.select())}
+              ref=${(el) => {
+                if (!el || el.dataset.focused) return;
+                el.dataset.focused = '1';
+                el.focus();
+                el.select();
+              }}
               onInput=${(e) => setName(e.currentTarget.value)}
-              onKeyDown=${(e) => e.key === 'Escape' && (e.preventDefault(), cancel())}
+              onKeyDown=${(e) => {
+                if (e.key !== 'Escape') return;
+                e.preventDefault();
+                cancel();
+              }}
             />
             <button type="submit" class="primary" disabled=${sending || dirty} title=${dirty ? '未保存の変更があります。保存してから直してください' : 'コンテキストの本文の表示名を書き換えて保存'}>保存</button>
             <button type="button" onClick=${cancel}>取消</button>
@@ -1177,7 +1197,10 @@ const SessionSection = ({ sessions, broken, onAdd, onRemove, onCopy }) => {
     setSending(true);
     const ok = await onAdd(id, note);
     setSending(false);
-    if (ok) (setText(''), setNote(''));
+    if (ok) {
+      setText('');
+      setNote('');
+    }
   };
   return html`<h2>セッション</h2>
     <form class="session-form" data-session-form onSubmit=${submit}>
@@ -1222,7 +1245,10 @@ const ContextLinkForm = ({ context, dirty, onSave }) => {
     setSending(true);
     const ok = await onSave(body, 'リンクを追加しました');
     setSending(false);
-    if (ok) (setUrl(''), setName(''));
+    if (ok) {
+      setUrl('');
+      setName('');
+    }
   };
   return html`<form class="ctx-link-form" data-ctx-link-form onSubmit=${submit}>
     <input
@@ -1579,7 +1605,10 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
             onKeyDown=${(e) => e.key === 'Enter' && !e.isComposing && saveBody()}
           />
           <button class="primary" type="button" onClick=${saveBody}>保存</button>
-          <button type="button" onClick=${() => (setEditing(false), setBody(task.body))}>取消</button>`
+          <button type="button" onClick=${() => {
+              setEditing(false);
+              setBody(task.body);
+            }}>取消</button>`
         : html`<span class="title-text" data-title title=${task.body}>${stripTags(task.body)}</span>
           <button type="button" onClick=${() => setEditing(true)}>編集</button>
           <button class="danger" type="button" onClick=${() => actions.remove(task)}>削除</button>`}
@@ -1652,7 +1681,7 @@ const byEpicOrder = (a, b) => {
   const y = b.nextDue ?? '9999-99-99';
   return x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name, 'ja');
 };
-const epicPct = (e) => (e && e.total ? Math.round((e.done / e.total) * 100) : 0);
+const epicPct = (e) => (e?.total ? Math.round((e.done / e.total) * 100) : 0);
 const shortDate = (d) => d.slice(5).replace('-', '/');
 
 /**
@@ -1912,7 +1941,10 @@ const EpicRename = ({ name, filtering, actions }) => {
       <button type="button" aria-pressed=${filtering} class=${filtering ? 'active' : ''} data-epic-detail-filter onClick=${() => actions.filterEpic(name)}>
         ${filtering ? '一覧の絞り込みを解除' : '一覧をこのエピックで絞り込む'}
       </button>
-      <button type="button" data-epic-rename onClick=${() => (setTo(name), setEditing(true))}>名前を変更</button>
+      <button type="button" data-epic-rename onClick=${() => {
+          setTo(name);
+          setEditing(true);
+        }}>名前を変更</button>
     </div>`;
   }
   return html`<form class="epic-detail-actions" data-epic-rename-form onSubmit=${submit}>
@@ -1920,7 +1952,11 @@ const EpicRename = ({ name, filtering, actions }) => {
       type="text"
       aria-label="新しいエピック名"
       value=${to}
-      ref=${(el) => el && !el.dataset.focused && ((el.dataset.focused = '1'), el.select())}
+      ref=${(el) => {
+        if (!el || el.dataset.focused) return;
+        el.dataset.focused = '1';
+        el.select();
+      }}
       onInput=${(e) => setTo(e.currentTarget.value)}
       onKeyDown=${(e) => e.key === 'Escape' && setEditing(false)}
     />
@@ -2223,7 +2259,9 @@ const Notice = ({ notice, onReload, onClose }) => {
 
 // 同期時刻の表示だけを持つ小さなコンポーネント。ポーリングのたびに App を再描画しないため、App の state に入れない
 const syncListeners = new Set();
-const publishSync = (text) => syncListeners.forEach((fn) => fn(text));
+const publishSync = (text) => {
+  for (const fn of syncListeners) fn(text);
+};
 const SyncStatus = () => {
   const [text, setText] = useState('');
   useEffect(() => {

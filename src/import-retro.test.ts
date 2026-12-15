@@ -432,7 +432,7 @@ test('import: 振り返り材料を作り直して通し番号がずれても、
     const path = `${retro}/${RETRO_A}`;
     // 1 件目を消して作り直した形（以降の通し番号が 1 つずつ繰り上がる）
     const text = await readText(path);
-    await writeText(path, text.replace(/- \[ \] 架空の資料を作る（定例ベータ）[^\n]*\n(    [^\n]*\n)+/, ''));
+    await writeText(path, text.replace(/- \[ \] 架空の資料を作る（定例ベータ）[^\n]*\n( {4}[^\n]*\n)+/, ''));
     const r2 = await run(false);
     assert.equal(r2.plan.changes.reduce((n, c) => n + c.sections, 0), 0);
     const [gone] = await byTaskId(store, 'gone01');
