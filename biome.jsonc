@@ -1,0 +1,38 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": ["src/**/*.ts", "public/*.js", "!public/link-icons.js"]
+  },
+  // 整形は prettier（.prettierrc）の役割なので Biome は lint だけに使う
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "style": {
+        // 外す理由: 直前の判定や固定データで存在が分かっている値に `!` を使う書き方を全体で採っている（110 箇所）。
+        // 置き換えると判定の重複や型の付け直しが増えるだけで、検出したい誤りが無い
+        "noNonNullAssertion": "off"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/**/*.test.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            // 外す理由: テストは API の JSON 応答を Record<string, any> で受けて中身を assert で確かめる。
+            // 型は assert 側で検証しているので、テストでは any を許す（src/ 本体では引き続き検出する）
+            "noExplicitAny": "off"
+          }
+        }
+      }
+    }
+  ]
+}

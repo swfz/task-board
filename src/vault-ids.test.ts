@@ -22,7 +22,7 @@ const noteText = (i: number): string => {
   for (let k = 0; k < i % 4; k++) lines.push(`- [ ] task ${i}-${k} [id:: n${i}k${k}]`);
   if (i % 10 === 0) lines.push('- [ ] shared [id:: dupid]');
   lines.push('', '## Memo', '', i % 7 === 0 ? `memo [id:: memo${i}]` : 'memo');
-  return lines.join('\n') + '\n';
+  return `${lines.join('\n')}\n`;
 };
 
 const makeVault = async (): Promise<{ dir: string; root: string }> => {

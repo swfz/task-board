@@ -179,7 +179,7 @@ export const renameLink = (body, url, name = '') => {
     if (rep === u) {
       const rest = text.slice(l.end).split('\n')[0];
       const back = scanLinks(u + rest)[0];
-      if (!back || back.start !== 0 || back.url !== u) rep = `<${u}>`;
+      if (back?.start !== 0 || back.url !== u) rep = `<${u}>`;
     }
     res += text.slice(last, l.start) + rep;
     last = l.end;

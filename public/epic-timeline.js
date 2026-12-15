@@ -13,7 +13,9 @@ export const isDate = (s) => typeof s === 'string' && DATE_RE.test(s);
 /** a から b までの日数（b が後なら正） */
 export const dayDiff = (a, b) => Math.round((toUtc(b) - toUtc(a)) / DAY_MS);
 
+// biome-ignore lint/complexity/useMathMinMax: YYYY-MM-DD の文字列比較なので Math.min/max は使えない（数値化すると NaN）
 const minDate = (a, b) => (a <= b ? a : b);
+// biome-ignore lint/complexity/useMathMinMax: YYYY-MM-DD の文字列比較なので Math.min/max は使えない（数値化すると NaN）
 const maxDate = (a, b) => (a >= b ? a : b);
 
 /** 帯の始まり。追加日が分からなければ完了日、それも無ければ一番新しい出現の日（どれも無ければ today） */

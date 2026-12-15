@@ -212,7 +212,7 @@ export class EpicContextStore {
   async removeLog(id: string, logId: string): Promise<EpicContext | null> {
     const c = await this.get(id);
     if (c?.logRaw !== undefined) throw new LogFormatError(id);
-    if (!c || !c.log.some((e) => e.id === logId)) return null;
+    if (!c?.log.some((e) => e.id === logId)) return null;
     return await this.update(id, { log: c.log.filter((e) => e.id !== logId) });
   }
 
@@ -220,7 +220,7 @@ export class EpicContextStore {
   async removeSession(id: string, sessionId: string): Promise<EpicContext | null> {
     const c = await this.get(id);
     if (c?.sessionsRaw !== undefined) throw new SessionFormatError(id);
-    if (!c || !c.sessions?.some((s) => s.id === sessionId)) return null;
+    if (!c?.sessions?.some((s) => s.id === sessionId)) return null;
     return await this.update(id, { sessions: c.sessions.filter((s) => s.id !== sessionId) });
   }
 

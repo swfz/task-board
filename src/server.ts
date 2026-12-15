@@ -310,7 +310,9 @@ const epicMembersOf = (s: BoardState): Promise<Map<string, EpicMembers>> => {
   if (membersCache?.version !== s.version) {
     const p = board.epicMembers(s.note!.date);
     membersCache = { version: s.version, p };
-    p.catch(() => membersCache?.p === p && (membersCache = null));
+    p.catch(() => {
+      if (membersCache?.p === p) membersCache = null;
+    });
   }
   return membersCache.p;
 };
@@ -344,7 +346,9 @@ const handleGet = async (url: URL): Promise<Reply> => {
     if (addedCache?.version !== s.version) {
       const p = history.addedDates(s.tasks, s.note.date).then((added) => ({ noteDate: s.note!.date, added }));
       addedCache = { version: s.version, p };
-      p.catch(() => addedCache?.p === p && (addedCache = null));
+      p.catch(() => {
+        if (addedCache?.p === p) addedCache = null;
+      });
     }
     return json(await addedCache.p);
   }
@@ -355,7 +359,9 @@ const handleGet = async (url: URL): Promise<Reply> => {
     if (epicsCache?.version !== s.version) {
       const p = epicMembersOf(s).then((m) => ({ noteDate: s.note!.date, epics: summarizeEpics(m) }));
       epicsCache = { version: s.version, p };
-      p.catch(() => epicsCache?.p === p && (epicsCache = null));
+      p.catch(() => {
+        if (epicsCache?.p === p) epicsCache = null;
+      });
     }
     return json(await epicsCache.p);
   }

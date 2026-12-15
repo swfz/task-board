@@ -163,7 +163,7 @@ test('backfill: 計画の後に変更されたノートは飛ばして数え、�
     const plan = await planBackfill(v, DATE, today.lines);
     // 今日のノートに ID のあるもの（資料A・完了したタスク）だけが対象: 11-29 と 11-27
     assert.deepEqual(plan.notes.map((n) => n.date), ['2026-11-29', '2026-11-27']);
-    const edited = (await readText(`${notes}/2026-11-29.md`)) + '- [ ] Obsidian で足した行\n';
+    const edited = `${await readText(`${notes}/2026-11-29.md`)}- [ ] Obsidian で足した行\n`;
     await writeText(`${notes}/2026-11-29.md`, edited);
     const r = await applyBackfill(v, plan);
     assert.deepEqual(r.changedSkipped, ['2026-11-29']);
