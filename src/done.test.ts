@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { doneSummary, openTrend, weekStart, weeklyAverages, weeklyTotals } from '../public/done.js';
+import { doneSummary, lineSegments, linePoints, openTrend, weekStart, weeklyAverages, weeklyTotals } from '../public/done.js';
+import type { DoneWeek } from '../public/done.js';
 
 test('weekStart: 月曜始まり（年またぎも）', () => {
   assert.equal(weekStart('2026-12-02'), '2026-11-30'); // 水曜
@@ -51,4 +52,42 @@ test('openTrend: 縦軸は最小〜最大を 10 単位で丸め、値のある�
   assert.deepEqual(openTrend([w(0)]), { lo: 0, hi: 10, first: 0, last: 0 });
   assert.equal(openTrend([w(null)]), null);
   assert.equal(openTrend([]), null);
+});
+
+const week = (open: number | null): DoneWeek => ({ start: '2026-11-30', end: '2026-12-06', count: 0, added: 0, open, days: 7 });
+
+test('linePoints: trend が null なら全て null', () => {
+  assert.deepEqual(linePoints([week(10), week(20)], null), [null, null]);
+});
+
+test('linePoints: 値の無い週は null、x は列の中央、y は縦軸の範囲の中の割合', () => {
+  const weeks = [week(10), week(null), week(20), week(15)];
+  const points = linePoints(weeks, { lo: 10, hi: 20 });
+  assert.equal(points[1], null);
+  assert.deepEqual(
+    points.map((p) => (p ? [p.x, p.y] : null)),
+    [[12.5, 0], null, [62.5, 100], [87.5, 50]],
+  );
+  assert.equal(points[0]!.w, weeks[0]);
+});
+
+test('lineSegments: 値の無い点で線を切り、y は上下を反転して小数 2 桁にする', () => {
+  assert.deepEqual(
+    lineSegments([{ x: 12.5, y: 0 }, { x: 37.5, y: 25 }, null, { x: 87.5, y: 50 }]),
+    ['12.50,100.00 37.50,75.00', '87.50,50.00'],
+  );
+});
+
+test('lineSegments: 先頭・末尾の null は線を作らない', () => {
+  assert.deepEqual(lineSegments([null, { x: 10, y: 10 }, { x: 20, y: 20 }, null]), ['10.00,90.00 20.00,80.00']);
+});
+
+test('lineSegments: 全部 null・空なら線は無い', () => {
+  assert.deepEqual(lineSegments([null, null]), []);
+  assert.deepEqual(lineSegments([]), []);
+});
+
+test('linePoints → lineSegments: 値の無い週をはさむと 2 本に分かれる', () => {
+  const points = linePoints([week(0), week(10), week(null), week(5)], { lo: 0, hi: 10 });
+  assert.deepEqual(lineSegments(points), ['12.50,100.00 37.50,0.00', '87.50,50.00']);
 });

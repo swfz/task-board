@@ -27,7 +27,8 @@ import {
   taskAfterRemove,
 } from './order.js';
 import { ADDED_WITHIN_OPTIONS, addedTodayCount, addedWithin, daysBetween, dueLabel, dueSummary, isNearDue, matchesAnyDueFilter, openCount, toggleDueFilter } from './due.js';
-import { doneSummary, openTrend, weeklyAverages, weeklyTotals } from './done.js';
+import { doneSummary, lineSegments, linePoints, openTrend, weeklyAverages, weeklyTotals } from './done.js';
+import { clampListWidth, GUTTER, listBounds, MAIN_PAD } from './layout.js';
 import { appendLink, collectLinks, extractLinks, linkKind, linkTitle, normalizeUrl, renamableUrls, renameLink } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
 import { buildTimeline } from './epic-timeline.js';
@@ -83,11 +84,6 @@ const saveEpicSide = (open) => {
 
 // 一覧の幅（2 カラムのときだけ）。null は既定（一覧 1fr : 詳細 1.1fr）。localStorage が使えなくても既定で動く
 const LIST_W_KEY = 'taskBoard.listWidth';
-const LIST_MIN = 360;
-const DETAIL_MIN = 360;
-/** 一覧と詳細ペインの間の列（仕切りを置く）の幅と、.main の左右の padding */
-const GUTTER = 16;
-const MAIN_PAD = 16;
 const loadListWidth = () => {
   try {
     const v = Number(localStorage.getItem(LIST_W_KEY));
@@ -767,27 +763,6 @@ const HISTORY_RANGES = [
 ];
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
 const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '±0');
-
-/** 下の段（未完了の折れ線）の点と線の位置。x は列の中央（%）、y は縦軸の範囲の中の高さ（%）。値の無い週は null */
-const linePoints = (weeks, trend) =>
-  weeks.map((w, i) =>
-    w.open === null || !trend ? null : { x: ((i + 0.5) / weeks.length) * 100, y: ((w.open - trend.lo) / (trend.hi - trend.lo)) * 100, w },
-  );
-
-/** 値の無い週で線を切る（SVG の座標は viewBox 0 0 100 100。縦は上が 0） */
-const lineSegments = (points) => {
-  const out = [];
-  let cur = [];
-  for (const p of points) {
-    if (p) cur.push(`${p.x.toFixed(2)},${(100 - p.y).toFixed(2)}`);
-    else if (cur.length) {
-      out.push(cur.join(' '));
-      cur = [];
-    }
-  }
-  if (cur.length) out.push(cur.join(' '));
-  return out;
-};
 
 /**
  * 完了の長期の推移。一覧の上の棒グラフを押すと件数の行の下に開く。
@@ -2464,16 +2439,6 @@ const IdBar = ({ missing, duplicateIds, disabled, onAssign, pickCount, onClearPi
     </span>
   </div>`;
 };
-
-/**
- * 一覧の幅。mainW は .main の clientWidth（padding 込み）。ウィンドウを狭めて最大を超えたら、表示では最大に収める
- * （保存した値はそのまま。広げ直せば戻る）
- */
-const listBounds = (mainW) => {
-  const inner = Math.max(0, mainW - MAIN_PAD * 2 - GUTTER);
-  return { min: LIST_MIN, max: Math.max(LIST_MIN, inner - DETAIL_MIN), def: Math.max(LIST_MIN, inner / 2.1) };
-};
-const clampListWidth = (w, b) => Math.round(Math.min(Math.max(w, b.min), b.max));
 
 /** この幅未満の列では、エピック一覧を一覧の上に重ねて開く（CSS の @container epic-col (max-width: 599px) と同じ） */
 const EPIC_OVERLAY_W = 600;
