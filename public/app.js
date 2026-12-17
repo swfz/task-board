@@ -31,6 +31,7 @@ import { doneSummary, openTrend, weeklyAverages, weeklyTotals } from './done.js'
 import { appendLink, collectLinks, extractLinks, linkKind, linkTitle, normalizeUrl, renamableUrls, renameLink } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
 import { buildTimeline } from './epic-timeline.js';
+import { EVENT_TITLE, eventText, mergeState, mergeTimeline, sameJson, wikiText } from './state.js';
 import { LINK_ICONS } from './link-icons.js';
 
 const POLL_MS = 2000;
@@ -202,9 +203,6 @@ const api = {
     return data;
   },
 };
-
-// Obsidian の [[target|alias]] を表示用の文字列にする
-const wikiText = (s) => s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) => a ?? t.split('/').pop());
 
 // Tags are shown as chips, so drop them from the one-line body (same pattern as src/todo.ts TAG_RE)
 const stripTags = (s) =>
@@ -401,31 +399,6 @@ const renderMarkdown = (src) =>
 
 /** 1 行のテキスト（サブ項目・作業ログ）の中の Markdown リンクと URL を押せるようにする */
 const renderInline = (src) => DOMPurify.sanitize(marked.parseInline(wikiToCode(src), { gfm: true }));
-
-const sameJson = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-
-/** 内容が同じものは前の参照を使い回す */
-const mergeState = (prev, next) => {
-  if (!prev) return next;
-  const oldTasks = new Map(prev.tasks.map((t) => [t.id, t]));
-  const tasks = next.tasks.map((t) => {
-    const o = oldTasks.get(t.id);
-    return o && sameJson(o, t) ? o : t;
-  });
-  const contexts = {};
-  for (const [id, c] of Object.entries(next.contexts)) {
-    contexts[id] = prev.contexts[id] && sameJson(prev.contexts[id], c) ? prev.contexts[id] : c;
-  }
-  const orphans = sameJson(prev.orphans, next.orphans) ? prev.orphans : next.orphans;
-  const duplicateIds = sameJson(prev.duplicateIds, next.duplicateIds) ? prev.duplicateIds : next.duplicateIds;
-  const done = sameJson(prev.done, next.done) ? prev.done : next.done;
-  const oldEpics = new Map((prev.epicContexts ?? []).map((c) => [c.id, c]));
-  const epicContexts = (next.epicContexts ?? []).map((c) => {
-    const o = oldEpics.get(c.id);
-    return o && sameJson(o, c) ? o : c;
-  });
-  return { ...next, tasks, contexts, orphans, duplicateIds, done, epicContexts };
-};
 
 /** props が浅く同じなら再描画しない（preact/compat の memo の代わり） */
 class Pure extends Component {
@@ -1382,34 +1355,6 @@ const ContextEditor = ({
 
 // ---- 作業の時系列 ----
 
-const STATUS_LABEL = { ' ': '未着手', '/': '進行中', x: '完了', X: '完了', '-': '取り消し' };
-const statusLabel = (c) => STATUS_LABEL[c] ?? `[${c}]`;
-
-const eventText = (e) => {
-  switch (e.type) {
-    case 'added':
-      return `Todo に追加（${statusLabel(e.status)}${e.due ? `、期限 ${e.due}` : ''}）`;
-    case 'due_changed':
-      return e.from === null ? `期限を設定: ${e.to}` : e.to === null ? `期限を削除（${e.from}）` : `期限を変更: ${e.from} → ${e.to}`;
-    case 'status_changed':
-      return `状態: ${statusLabel(e.from)} → ${statusLabel(e.to)}`;
-    case 'children_changed':
-      return [
-        ...e.added.map((c) => `＋ ${wikiText(c)}`),
-        ...e.removed.map((c) => `－ ${wikiText(c)}`),
-      ].join('\n');
-    default:
-      return e.type;
-  }
-};
-
-const EVENT_TITLE = {
-  added: '追加',
-  due_changed: '期限',
-  status_changed: '状態',
-  children_changed: 'サブ項目',
-};
-
 /**
  * 選んだタスクの履歴を取る。取り直すのは本文・行の内容・表示中のノートが変わったときだけ（ポーリングの tick では取らない）。
  * 結果が前と同じ JSON なら state は前の参照のまま。取り直している間は前の結果を出したままにする
@@ -1474,20 +1419,6 @@ const LogForm = ({ today, onAdd }) => {
     />
     <button type="submit" disabled=${sending || !text.trim() || !date}>記録</button>
   </form>`;
-};
-
-/** 自動イベントと作業ログを 1 本にまとめる（新しい順）。同じ日の中では作業ログを先に出す */
-const mergeTimeline = (history, log) => {
-  // Only show known event types (e.g. drop `gap` from an older server process)
-  const auto = (history?.events ?? [])
-    .filter((e) => e.type in EVENT_TITLE)
-    .map((e, i) => ({ kind: 'auto', date: e.date, order: i, event: e }));
-  const manual = (log ?? []).map((l, i) => ({ kind: 'log', date: l.date, order: i, entry: l }));
-  return [...auto, ...manual].sort(
-    (a, b) =>
-      b.date.localeCompare(a.date) ||
-      (a.kind === b.kind ? b.order - a.order : a.kind === 'log' ? -1 : 1),
-  );
 };
 
 const Timeline = ({ history, error, log, onRemove }) => {
