@@ -11,6 +11,7 @@
     "assign-ids": "node --env-file-if-exists=.env src/assign-ids.ts",
     "import-retro": "node --env-file-if-exists=.env src/import-retro.ts",
     "test": "node --test \"src/**/*.test.ts\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude='src/**/*.test.ts' --test-coverage-exclude='src/testutil.ts' --test-coverage-lines=90 --test-coverage-branches=85 --test-coverage-functions=90 \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "lint": "biome lint --error-on-warnings"
   },

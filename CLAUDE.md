@@ -8,13 +8,14 @@ Obsidian のデイリーノートの `## Todo` を Web 画面で見て操作し�
 |---|---|
 | 依存のインストール | `pnpm install --frozen-lockfile` |
 | 単体テスト | `pnpm test`(`node --test "src/**/*.test.ts"`。`src/server.test.ts` はサーバーを別プロセスで起動して HTTP の層を確かめる) |
+| カバレッジ | `pnpm test:coverage`(`pnpm test` に `--experimental-test-coverage` を付けたもの。lines 90% / branches 85% / functions 90% を下回ると失敗する。CI はこちら。`src/server.ts` は別プロセスで起動するため計測に入らない) |
 | 型チェック | `pnpm typecheck`(`tsc --noEmit`) |
 | 起動 | `pnpm start`(http://127.0.0.1:48731/。`OBSIDIAN_VAULT` が必要。下の「ダミーの Vault で起動する」) |
 | 既存タスクへの ID の一括付与 | `pnpm assign-ids -- --date YYYY-MM-DD [--backfill] --dry-run` |
 | 振り返り材料の取り込み | `pnpm import-retro -- --dry-run [--from YYYY-MM-DD] [--show-unmatched]` |
 
 - `assign-ids` / `import-retro` は Vault のノートやコンテキストを書き換える(副作用がある)。エージェントが試すときは必ず `--dry-run` を付け、`OBSIDIAN_VAULT` などは `fixtures/` を複製した一時ディレクトリに向ける
-- CI(`.github/workflows/ci.yml`)は `pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm test`
+- CI(`.github/workflows/ci.yml`)は `pnpm install --frozen-lockfile` → `pnpm lint` → `pnpm typecheck` → `pnpm test:coverage`
 
 ## 前提
 
