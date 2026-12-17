@@ -137,7 +137,8 @@ const blockRef = (v: unknown, label: string): BlockRef => {
   if (!v || typeof v !== 'object') throw new HttpError(400, `${label} がありません`);
   const b = v as Record<string, unknown>;
   const line = b.line;
-  if (typeof line !== 'number' || !Number.isInteger(line) || line < 0) throw new HttpError(400, `${label}.line が不正です`);
+  if (typeof line !== 'number' || !Number.isInteger(line) || line < 0)
+    throw new HttpError(400, `${label}.line が不正です`);
   const children = b.children;
   if (!Array.isArray(children) || !children.every((c) => typeof c === 'string')) {
     throw new HttpError(400, `${label}.children が不正です`);
@@ -200,7 +201,12 @@ const canRecordTaskId = async (contextId: string): Promise<boolean> => {
 const idGenerator = () => taskIdGenerator({ vault, store });
 
 /** 行の書き換え（applyLineEdit）に渡すもの。直列キューの中で呼ぶ */
-const lineEditDeps = () => ({ vault, store, tasks: board.current()?.tasks, nextId: async () => (await idGenerator())() });
+const lineEditDeps = () => ({
+  vault,
+  store,
+  tasks: board.current()?.tasks,
+  nextId: async () => (await idGenerator())(),
+});
 
 /** task: { date, line, original } があれば対象の行（作業ログ・コンテキストの保存で、行に ID を付けるため。任意） */
 /** 入力のエピック名（行の `[epic:: ]` と同じ検証）。空は 400 */
@@ -259,7 +265,9 @@ const expectedUpdated = (b: Record<string, unknown>): string | null => {
 const assertUpdated = (current: { updated: string } | null, expected: string | null): void => {
   if (expected === null || !current) return;
   if (current.updated !== expected) {
-    throw new ConflictError('コンテキストが読んだ後に更新されています（ほかからの追記など）。最新を読み直してから保存してください');
+    throw new ConflictError(
+      'コンテキストが読んだ後に更新されています（ほかからの追記など）。最新を読み直してから保存してください',
+    );
   }
 };
 
@@ -384,7 +392,10 @@ const handleGet = async (url: URL): Promise<Reply> => {
   }
   if (url.pathname === '/api/done') {
     // 完了の推移。days は 7〜DONE_HISTORY_MAX_DAYS 日（範囲外は丸める）
-    const days = Math.min(DONE_HISTORY_MAX_DAYS, Math.max(7, Math.floor(Number(url.searchParams.get('days') ?? 91) || 7)));
+    const days = Math.min(
+      DONE_HISTORY_MAX_DAYS,
+      Math.max(7, Math.floor(Number(url.searchParams.get('days') ?? 91) || 7)),
+    );
     return json(await board.doneHistory(days));
   }
   if (url.pathname === '/api/openapi.json') {
@@ -542,7 +553,9 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
           // （読んだ後に /api/context/append などが作った）。key で別に作ると画面の内容が未紐付けに回るので 409
           if (typeof body.id !== 'string' || body.id === '') {
             if (lineId && (await store.list()).some((c) => c.taskId === lineId)) {
-              throw new ConflictError('このタスクのコンテキストが読んだ後に作られています（ほかからの追記など）。最新を読み直してから保存してください');
+              throw new ConflictError(
+                'このタスクのコンテキストが読んだ後に作られています（ほかからの追記など）。最新を読み直してから保存してください',
+              );
             }
           }
           const newId = await ensureLineId(target);
@@ -560,7 +573,10 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       const result = await board.run(async () => {
         // 書く直前の一覧で対象を解決する（画面が見ていた状態ではなく、ファイルを読み直した状態）
         const state = await board.rebuild();
-        const r = await appendContext({ vault, store, epicStore, state, nextId: async () => (await idGenerator())() }, input);
+        const r = await appendContext(
+          { vault, store, epicStore, state, nextId: async () => (await idGenerator())() },
+          input,
+        );
         await board.rebuild();
         return r;
       });
@@ -574,7 +590,10 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       let result: unknown;
       const s = await board.run(async () => {
         const state = await board.rebuild();
-        result = await attachSession({ vault, store, epicStore, state, nextId: async () => (await idGenerator())() }, input);
+        result = await attachSession(
+          { vault, store, epicStore, state, nextId: async () => (await idGenerator())() },
+          input,
+        );
         return await board.rebuild();
       });
       return json({ ...s, result });
@@ -587,7 +606,8 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       if (kind !== 'task' && kind !== 'epic') throw new HttpError(400, 'kind は task か epic で指定してください');
       return json(
         await mutate(async () => {
-          const removed = kind === 'epic' ? await epicStore.removeSession(id, sessionId) : await store.removeSession(id, sessionId);
+          const removed =
+            kind === 'epic' ? await epicStore.removeSession(id, sessionId) : await store.removeSession(id, sessionId);
           if (!removed) throw new HttpError(404, 'セッションがありません');
         }),
       );
@@ -656,10 +676,13 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       if (from === to) throw new HttpError(400, '同じ名前です');
       return json(
         await mutate(async () => {
-          if (board.current()?.note?.date !== date) throw new ConflictError('表示中のノートが変わりました。再読み込みしてください');
+          if (board.current()?.note?.date !== date)
+            throw new ConflictError('表示中のノートが変わりました。再読み込みしてください');
           // 先にコンテキストの衝突を確かめる（ノートを書いてからコンテキストの変更に失敗しないように）
           if (await epicStore.getByName(to)) {
-            throw new EpicExistsError(`「${to}」のエピックにはすでに背景や作業ログがあるため、この名前には変えられません`);
+            throw new EpicExistsError(
+              `「${to}」のエピックにはすでに背景や作業ログがあるため、この名前には変えられません`,
+            );
           }
           const note = await vault.readNote(date);
           const edits = renameEpicEdits(note.lines, from, to);
@@ -702,7 +725,8 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
           if (!board.current()?.orphans.some((o) => o.id === id)) {
             throw new ConflictError('未紐付けのコンテキストではありません。再読み込みしてください');
           }
-          if (!(await store.update(id, { status: 'deleted' }, false))) throw new HttpError(404, 'コンテキストがありません');
+          if (!(await store.update(id, { status: 'deleted' }, false)))
+            throw new HttpError(404, 'コンテキストがありません');
         }),
       );
     }
@@ -724,7 +748,9 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
           }
           // 行の ID はその ID の先頭行のときだけ記録する（重複 ID の 2 行目を記録すると先頭行へ付け替わる）
           const byId = !!target.taskId && tasks.find((t) => t.taskId === target.taskId) === target;
-          if (!(await store.update(id, { task: target.key, taskId: byId ? target.taskId! : undefined, status: 'active' }))) {
+          if (
+            !(await store.update(id, { task: target.key, taskId: byId ? target.taskId! : undefined, status: 'active' }))
+          ) {
             throw new HttpError(404, 'コンテキストがありません');
           }
         }),
@@ -762,7 +788,8 @@ const route = async (req: IncomingMessage): Promise<Reply> => {
 const toReply = (e: unknown): Reply => {
   if (e instanceof HttpError) return json({ error: e.message }, e.status);
   if (e instanceof ConflictError) return json({ error: e.message, conflict: true }, 409);
-  if (e instanceof InvalidInputError || e instanceof InvalidLogError || e instanceof InvalidSessionError) return json({ error: e.message }, 400);
+  if (e instanceof InvalidInputError || e instanceof InvalidLogError || e instanceof InvalidSessionError)
+    return json({ error: e.message }, 400);
   if (e instanceof EpicExistsError) return json({ error: e.message }, 409);
   if (e instanceof LogFormatError || e instanceof SessionFormatError) return json({ error: e.message }, 422);
   if (e instanceof NotFoundError) return json({ error: e.message }, 404);

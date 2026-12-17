@@ -16,7 +16,12 @@ const setup = async () => {
   const vault = new Vault(f.vault, f.backup);
   const board = new Board(vault, store, 'obsidian-vault', () => '2026-11-30');
   let n = 0;
-  const deps = () => ({ vault, store, tasks: board.current()?.tasks, nextId: async () => `tg${String(++n).padStart(4, '0')}` });
+  const deps = () => ({
+    vault,
+    store,
+    tasks: board.current()?.tasks,
+    nextId: async () => `tg${String(++n).padStart(4, '0')}`,
+  });
   return { ...f, store, vault, board, deps, path: `${f.vault}/daily_note/${DATE}.md` };
 };
 
@@ -32,7 +37,10 @@ test('タグ: ID の無い行に足すと ID を付け、紐付いていたコ�
     assert.equal(row.contextId, 'aaaaaaaaaaa1');
     const t = { date: DATE, line: row.line, original: row.raw };
     const next = await applyLineEdit(deps(), t, tagEdit(['work'], [])(t.original));
-    assert.equal(next, '- [ ] 資料を作る（定例） [[work/tasks/資料作成]] #work [due:: 2026-11-26] [id:: tg0001] ^e41560');
+    assert.equal(
+      next,
+      '- [ ] 資料を作る（定例） [[work/tasks/資料作成]] #work [due:: 2026-11-26] [id:: tg0001] ^e41560',
+    );
     assert.ok((await readText(path)).includes(next));
     const c = await store.get('aaaaaaaaaaa1');
     assert.equal(c?.task, '資料を作る（定例） [[work/tasks/資料作成]] #work');
@@ -41,7 +49,10 @@ test('タグ: ID の無い行に足すと ID を付け、紐付いていたコ�
     const after = await board.refresh();
     assert.equal(after.tasks[0].contextId, 'aaaaaaaaaaa1');
     assert.deepEqual(after.tasks[0].tags, ['work']);
-    assert.deepEqual(after.orphans.map((o) => o.id), s.orphans.map((o) => o.id));
+    assert.deepEqual(
+      after.orphans.map((o) => o.id),
+      s.orphans.map((o) => o.id),
+    );
     // 書き換えの前にバックアップを取る
     assert.equal((await listDir(backup)).length, 1);
 
@@ -69,7 +80,10 @@ test('タグ: ID のある行は ID を保ち、照合は ID で保たれる', a
     assert.equal(row.contextId, ctx.id);
     const t = { date: DATE, line: row.line, original: row.raw };
     const next = await applyLineEdit(deps(), t, tagEdit(['urgent'], ['review'])(t.original));
-    assert.equal(next, '- [ ] 週次レビューの準備 [[work/tasks/週次レビュー|レビュー]] #urgent [due:: 2026-12-03] [id:: rv0001]');
+    assert.equal(
+      next,
+      '- [ ] 週次レビューの準備 [[work/tasks/週次レビュー|レビュー]] #urgent [due:: 2026-12-03] [id:: rv0001]',
+    );
     const after = await board.refresh();
     const moved = after.tasks.find((x) => x.taskId === 'rv0001')!;
     assert.equal(moved.contextId, ctx.id);
@@ -92,7 +106,10 @@ test('タグ: 行が変わっていれば 409（ConflictError）で、ノート�
     const shifted = { date: DATE, line: row.line + 1, original: row.raw };
     await assert.rejects(applyLineEdit(deps(), shifted, tagEdit(['x'], [])(shifted.original)), ConflictError);
     // 変更が無い（すでにあるタグを足す）ときも、照合だけは行う
-    await assert.rejects(applyLineEdit(deps(), stale, () => stale.original), ConflictError);
+    await assert.rejects(
+      applyLineEdit(deps(), stale, () => stale.original),
+      ConflictError,
+    );
     assert.equal(await readText(path), before);
     assert.deepEqual(await store.get('aaaaaaaaaaa1'), ctxBefore);
     assert.deepEqual(await listDir(backup).catch(() => []), []);

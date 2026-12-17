@@ -56,7 +56,15 @@ export interface AppendResult {
 /** 追記先の解決に使う、今の一覧（board の状態）の一部 */
 export interface AppendState {
   note: { date: string } | null;
-  tasks: { line: number; raw: string; key: string; taskId: string | null; epic: string | null; duplicateId: boolean; contextId: string | null }[];
+  tasks: {
+    line: number;
+    raw: string;
+    key: string;
+    taskId: string | null;
+    epic: string | null;
+    duplicateId: boolean;
+    contextId: string | null;
+  }[];
 }
 
 export interface AppendDeps {
@@ -102,7 +110,8 @@ const parseTarget = (v: unknown): AppendTarget => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new InvalidInputError('target がありません');
   const t = v as Record<string, unknown>;
   const kinds = ['taskId', 'line', 'epic'].filter((k) => t[k] !== undefined);
-  if (kinds.length !== 1) throw new InvalidInputError('target には taskId・{ date, line, original }・epic のどれか 1 つを指定してください');
+  if (kinds.length !== 1)
+    throw new InvalidInputError('target には taskId・{ date, line, original }・epic のどれか 1 つを指定してください');
   if (t.taskId !== undefined) {
     if (typeof t.taskId !== 'string' || !t.taskId) throw new InvalidInputError('target.taskId が不正です');
     return { kind: 'taskId', taskId: t.taskId };
@@ -110,14 +119,17 @@ const parseTarget = (v: unknown): AppendTarget => {
   if (t.line !== undefined) {
     const { date, line, original } = t;
     if (typeof date !== 'string' || !DATE_RE.test(date)) throw new InvalidInputError('target.date が不正です');
-    if (typeof line !== 'number' || !Number.isInteger(line) || line < 0) throw new InvalidInputError('target.line が不正です');
-    if (typeof original !== 'string' || !original.startsWith('- [')) throw new InvalidInputError('target.original がタスク行ではありません');
+    if (typeof line !== 'number' || !Number.isInteger(line) || line < 0)
+      throw new InvalidInputError('target.line が不正です');
+    if (typeof original !== 'string' || !original.startsWith('- ['))
+      throw new InvalidInputError('target.original がタスク行ではありません');
     return { kind: 'line', date, line, original };
   }
   if (typeof t.epic !== 'string') throw new InvalidInputError('target.epic が不正です');
   const epic = normalizeEpic(t.epic);
   if (!epic) throw new InvalidInputError('エピック名が空です');
-  if (t.createEpic !== undefined && typeof t.createEpic !== 'boolean') throw new InvalidInputError('target.createEpic が不正です');
+  if (t.createEpic !== undefined && typeof t.createEpic !== 'boolean')
+    throw new InvalidInputError('target.createEpic が不正です');
   return { kind: 'epic', epic, createEpic: t.createEpic === true };
 };
 
@@ -129,7 +141,8 @@ export const parseAppendInput = (b: Record<string, unknown>): AppendInput => {
   const body = b.body.replace(/^(\r?\n)+|(\r?\n)+$/g, '');
   if (!body.trim()) throw new InvalidInputError('body が空です');
   const date = b.date;
-  if (typeof date !== 'string' || !DATE_RE.test(date)) throw new InvalidInputError('date は YYYY-MM-DD で指定してください');
+  if (typeof date !== 'string' || !DATE_RE.test(date))
+    throw new InvalidInputError('date は YYYY-MM-DD で指定してください');
   const source = b.source === undefined || b.source === null ? null : oneLine(b.source, 'source', 2000);
   let log: string | null;
   if (b.log === null) log = null;
@@ -137,7 +150,16 @@ export const parseAppendInput = (b: Record<string, unknown>): AppendInput => {
   else log = oneLine(b.log, 'log', 500);
   // 作業ログの検証（改行・空）は newLogEntry と同じ。ここで通しておけば、本文を書いた後にログで 400 にならない
   if (log !== null) newLogEntry(date, log);
-  return { target, title, body, date, source, log, logExplicit: b.log !== undefined && b.log !== null, session: optionalSession(b.session) };
+  return {
+    target,
+    title,
+    body,
+    date,
+    source,
+    log,
+    logExplicit: b.log !== undefined && b.log !== null,
+    session: optionalSession(b.session),
+  };
 };
 
 /** session（任意）の検証。`{ id, cwd?, note? }` */
@@ -164,7 +186,8 @@ export interface SessionAttachInput {
 export const parseSessionAttachInput = (b: Record<string, unknown>): SessionAttachInput => {
   const target = parseTarget(b.target);
   const date = b.date;
-  if (typeof date !== 'string' || !DATE_RE.test(date)) throw new InvalidInputError('date は YYYY-MM-DD で指定してください');
+  if (typeof date !== 'string' || !DATE_RE.test(date))
+    throw new InvalidInputError('date は YYYY-MM-DD で指定してください');
   let session: SessionInput;
   try {
     session = sessionInput({ id: b.sessionId, cwd: b.cwd, note: b.note });
@@ -232,7 +255,15 @@ const appendTask = async (
       ...(sessions !== c.sessions ? { sessions } : {}),
     };
     if (Object.keys(patch).length) await store.update(c.id, patch);
-    return { kind: 'task', contextId: c.id, taskId: newId ?? row.taskId ?? undefined, appended, logAdded: wantLog, marker, ...sessionId };
+    return {
+      kind: 'task',
+      contextId: c.id,
+      taskId: newId ?? row.taskId ?? undefined,
+      appended,
+      logAdded: wantLog,
+      marker,
+      ...sessionId,
+    };
   }
 
   // コンテキストの無いタスク: 本文（キー）で既存のものを探さず、行の ID 付きで新しく作る。
@@ -246,19 +277,24 @@ const appendTask = async (
 };
 
 /** 行の指定を、書く直前の一覧の行に解決する（無い・変わった・ID が重複なら 404 / 409） */
-const resolveRow = (state: AppendState, target: Exclude<AppendTarget, { kind: 'epic' }>): AppendState['tasks'][number] => {
+const resolveRow = (
+  state: AppendState,
+  target: Exclude<AppendTarget, { kind: 'epic' }>,
+): AppendState['tasks'][number] => {
   if (!state.note) throw new NotFoundError('表示できるデイリーノートがありません');
   let row: AppendState['tasks'][number] | undefined;
   if (target.kind === 'taskId') {
     row = state.tasks.find((t) => t.taskId === target.taskId);
     if (!row) throw new NotFoundError(`ID ${target.taskId} のタスクが表示中のノートにありません`);
   } else {
-    if (target.date !== state.note.date) throw new ConflictError('表示中のノートが変わりました。状態を取り直してください');
+    if (target.date !== state.note.date)
+      throw new ConflictError('表示中のノートが変わりました。状態を取り直してください');
     row = state.tasks.find((t) => t.line === target.line && t.raw === target.original);
     if (!row) throw new ConflictError('対象の行が変わっています。状態を取り直してください');
   }
   // 同じ ID の行が複数あると、どの行のコンテキストか決まらない
-  if (row.duplicateId) throw new ConflictError(`ID ${row.taskId} が複数の行に書かれています。重複した行の [id:: ] を直してください`);
+  if (row.duplicateId)
+    throw new ConflictError(`ID ${row.taskId} が複数の行に書かれています。重複した行の [id:: ] を直してください`);
   return row;
 };
 
@@ -291,7 +327,14 @@ const appendEpic = async (
     ...(sessions !== c.sessions ? { sessions } : {}),
   };
   if (Object.keys(patch).length) await epicStore.update(c.id, patch);
-  return { kind: 'epic', contextId: c.id, appended, logAdded: wantLog, marker, ...(input.session ? { sessionId: input.session.id } : {}) };
+  return {
+    kind: 'epic',
+    contextId: c.id,
+    appended,
+    logAdded: wantLog,
+    marker,
+    ...(input.session ? { sessionId: input.session.id } : {}),
+  };
 };
 
 /**
@@ -309,7 +352,9 @@ const findEpic = async (deps: AppendDeps, target: Extract<AppendTarget, { kind: 
     throw new InvalidInputError(`「${name}」は以前の名前です。今の名前「${renamed.name}」で指定してください`);
   }
   if (!inNote && !target.createEpic) {
-    throw new NotFoundError(`エピック「${name}」がありません。新しく作るときは target.createEpic を true にしてください`);
+    throw new NotFoundError(
+      `エピック「${name}」がありません。新しく作るときは target.createEpic を true にしてください`,
+    );
   }
   return null;
 };

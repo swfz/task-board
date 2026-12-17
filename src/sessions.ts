@@ -28,7 +28,9 @@ const MAX_NOTE = 200;
 export class InvalidSessionError extends Error {}
 export class SessionFormatError extends Error {
   constructor(id: string) {
-    super(`コンテキスト ${id} の sessions が読めないため、セッションを書き換えられません（ファイルを直接直してください）`);
+    super(
+      `コンテキスト ${id} の sessions が読めないため、セッションを書き換えられません（ファイルを直接直してください）`,
+    );
   }
 }
 
@@ -55,7 +57,13 @@ export const parseSessions = (v: string | undefined): { sessions?: ClaudeSession
     if (Array.isArray(arr) && arr.every(isSession)) {
       if (!arr.length) return {};
       return {
-        sessions: arr.map(({ id, cwd, note, date, created }) => ({ id: id.toLowerCase(), cwd: cwd ?? '', note: note ?? '', date, created })),
+        sessions: arr.map(({ id, cwd, note, date, created }) => ({
+          id: id.toLowerCase(),
+          cwd: cwd ?? '',
+          note: note ?? '',
+          date,
+          created,
+        })),
       };
     }
   } catch {
@@ -66,7 +74,11 @@ export const parseSessions = (v: string | undefined): { sessions?: ClaudeSession
 
 /** frontmatter の sessions の行（無ければ空配列 = 行ごと省く） */
 export const sessionsLine = (c: { sessions?: ClaudeSession[]; sessionsRaw?: string }): string[] =>
-  c.sessionsRaw !== undefined ? [`sessions: ${c.sessionsRaw}`] : c.sessions?.length ? [`sessions: ${JSON.stringify(c.sessions)}`] : [];
+  c.sessionsRaw !== undefined
+    ? [`sessions: ${c.sessionsRaw}`]
+    : c.sessions?.length
+      ? [`sessions: ${JSON.stringify(c.sessions)}`]
+      : [];
 
 /** 入力の 1 行の文字列（任意）。改行は不可、前後の空白は除く */
 const optionalLine = (v: unknown, label: string, max: number): string => {
@@ -80,12 +92,17 @@ const optionalLine = (v: unknown, label: string, max: number): string => {
 
 /** セッション ID の検証（UUID だけ。パスの組み立てに使う前に必ず通す） */
 export const sessionIdOf = (v: unknown): string => {
-  if (typeof v !== 'string' || !SESSION_ID_RE.test(v.trim())) throw new InvalidSessionError('sessionId は UUID で指定してください');
+  if (typeof v !== 'string' || !SESSION_ID_RE.test(v.trim()))
+    throw new InvalidSessionError('sessionId は UUID で指定してください');
   return v.trim().toLowerCase();
 };
 
 /** 紐づける入力 `{ id, cwd?, note? }` の検証。cwd は絶対パスだけ */
-export const sessionInput = (v: { id: unknown; cwd?: unknown; note?: unknown }): { id: string; cwd: string; note: string } => {
+export const sessionInput = (v: {
+  id: unknown;
+  cwd?: unknown;
+  note?: unknown;
+}): { id: string; cwd: string; note: string } => {
   const id = sessionIdOf(v.id);
   const cwd = optionalLine(v.cwd, 'cwd', MAX_CWD);
   if (cwd && !cwd.startsWith('/')) throw new InvalidSessionError('cwd は絶対パスで指定してください');
@@ -96,7 +113,11 @@ export const sessionInput = (v: { id: unknown; cwd?: unknown; note?: unknown }):
  * 一覧にセッションを足す。同じ ID が既にあれば 1 件のまま、cwd・note が空のときだけ入力の値で補う（冪等）。
  * 変わらなければ元の配列をそのまま返す
  */
-export const mergeSession = (list: ClaudeSession[], s: { id: string; cwd: string; note: string }, date: string): ClaudeSession[] => {
+export const mergeSession = (
+  list: ClaudeSession[],
+  s: { id: string; cwd: string; note: string },
+  date: string,
+): ClaudeSession[] => {
   const cur = list.find((x) => x.id === s.id);
   if (!cur) {
     if (!DATE_RE.test(date)) throw new InvalidSessionError('date は YYYY-MM-DD で指定してください');

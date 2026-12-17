@@ -28,9 +28,19 @@ test('reconcile: 本文一致で紐付け、重複キーは先頭のタスクに
 });
 
 test('reconcile: 紐付かないものは過去の完了行があれば done、無ければ orphan', () => {
-  const r = reconcile([{ key: 'x', checked: false }], [ctx('1', 'gone'), ctx('2', 'lost'), ctx('3', 'old', 'done')], new Set(['gone']));
-  assert.deepEqual(r.changes, [{ id: '1', status: 'done' }, { id: '2', status: 'orphan' }]);
-  assert.deepEqual(r.orphans.map((c) => c.id), ['2']);
+  const r = reconcile(
+    [{ key: 'x', checked: false }],
+    [ctx('1', 'gone'), ctx('2', 'lost'), ctx('3', 'old', 'done')],
+    new Set(['gone']),
+  );
+  assert.deepEqual(r.changes, [
+    { id: '1', status: 'done' },
+    { id: '2', status: 'orphan' },
+  ]);
+  assert.deepEqual(
+    r.orphans.map((c) => c.id),
+    ['2'],
+  );
 });
 
 test('reconcile: orphan だったものが再び一致したら active に戻る', () => {
@@ -42,7 +52,9 @@ test('reconcile: orphan だったものが再び一致したら active に戻る
 test('similarity / topCandidates: bigram の Jaccard 係数で上位 3 件', () => {
   assert.deepEqual(similarity('abc', 'abc'), 1);
   assert.deepEqual(similarity('ab', 'cd'), 0);
-  assert.ok(similarity('買い物リストを作成する', '買い物リストを作る') > similarity('買い物リストを作成する', '本を読む'));
+  assert.ok(
+    similarity('買い物リストを作成する', '買い物リストを作る') > similarity('買い物リストを作成する', '本を読む'),
+  );
   const top = topCandidates('買い物リストを作成する #home', [
     { key: '本を読む' },
     { key: '買い物リストを作る #home' },
@@ -121,7 +133,10 @@ test('reconcile: ID で付いた行には本文の一致で別のコンテキス
   const tasks = [{ key: 'a', checked: true, taskId: 'k7m2qx' }];
   const r = reconcile(tasks, [ctxId('1', 'a'), ctxId('2', 'old', 'k7m2qx')], new Set());
   assert.equal(r.linked.get(0)?.id, '2');
-  assert.deepEqual(r.changes, [{ id: '1', status: 'orphan' }, { id: '2', status: 'done' }]);
+  assert.deepEqual(r.changes, [
+    { id: '1', status: 'orphan' },
+    { id: '2', status: 'done' },
+  ]);
 });
 
 test('reconcile: 過去の完了行は ID でも探す', () => {
@@ -130,5 +145,8 @@ test('reconcile: 過去の完了行は ID でも探す', () => {
     [ctxId('1', '文言を直したタスク', 'k7m2qx'), ctxId('2', '別のタスク', 'b8n3wy')],
     { keys: new Set(), ids: new Set(['k7m2qx']) },
   );
-  assert.deepEqual(r.changes, [{ id: '1', status: 'done' }, { id: '2', status: 'orphan' }]);
+  assert.deepEqual(r.changes, [
+    { id: '1', status: 'done' },
+    { id: '2', status: 'orphan' },
+  ]);
 });

@@ -7,7 +7,11 @@ import { parseTask, setEpicLine, todoBlocks } from './todo.ts';
  * エピックの名前の変更で書き換える行。`## Todo` のトップレベルのタスク行のうち、エピックが from のものを to にする
  * （vault.rewriteTaskLines にそのまま渡す形）
  */
-export const renameEpicEdits = (lines: string[], from: string, to: string): { line: number; original: string; next: string }[] =>
+export const renameEpicEdits = (
+  lines: string[],
+  from: string,
+  to: string,
+): { line: number; original: string; next: string }[] =>
   todoBlocks(lines)
     .filter((b) => parseTask(b.raw).epic === from)
     .map((b) => ({ line: b.line, original: b.raw, next: setEpicLine(b.raw, to) }));
@@ -98,7 +102,10 @@ interface DoneTrack {
  *   表示中のノートに無い未完了は消したタスクとみなす
  * epicStats（件数）とエピックのタイムライン（タスクの一覧）は、どちらもこの結果から作る（数え方を 1 か所にする）
  */
-export const epicMembers = (notes: EpicNote[], aliases: ReadonlyMap<string, string> = new Map()): Map<string, EpicMembers> => {
+export const epicMembers = (
+  notes: EpicNote[],
+  aliases: ReadonlyMap<string, string> = new Map(),
+): Map<string, EpicMembers> => {
   // 見たタスク（ID → 完了の記録、キー → 完了の記録）。完了として数えたタスクだけ記録を持ち、それより古いノートで
   // 完了の行が続く間は完了日を古い方へずらす（未完了の行が出たらそこで止める）
   const seenIds = new Map<string, DoneTrack | null>();

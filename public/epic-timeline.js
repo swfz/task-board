@@ -20,7 +20,13 @@ const maxDate = (a, b) => (a >= b ? a : b);
 
 /** 帯の始まり。追加日が分からなければ完了日、それも無ければ一番新しい出現の日（どれも無ければ today） */
 export const taskStart = (t, today) => {
-  const d = isDate(t.addedDate) ? t.addedDate : isDate(t.doneDate) ? t.doneDate : isDate(t.lastDate) ? t.lastDate : today;
+  const d = isDate(t.addedDate)
+    ? t.addedDate
+    : isDate(t.doneDate)
+      ? t.doneDate
+      : isDate(t.lastDate)
+        ? t.lastDate
+        : today;
   return minDate(d, today);
 };
 
@@ -94,7 +100,13 @@ export const dayMarks = (task, range) => {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
     .map((m) => {
       const lines = [...m.workLines, ...m.autoLines];
-      return { date: m.date, work: m.work, left: dayCenter(range, m.date), lines, title: `${m.date}\n${lines.join('\n')}` };
+      return {
+        date: m.date,
+        work: m.work,
+        left: dayCenter(range, m.date),
+        lines,
+        title: `${m.date}\n${lines.join('\n')}`,
+      };
     });
 };
 
@@ -153,7 +165,14 @@ export const buildTimeline = (data) => {
   const rows = sortTimeline(data.tasks, today).map((t) => {
     const start = taskStart(t, today);
     const end = taskEnd(t, today);
-    return { task: t, start, end, bar: barSpan(range, start, end), marks: dayMarks(t, range), due: dueMark(t, range, today) };
+    return {
+      task: t,
+      start,
+      end,
+      bar: barSpan(range, start, end),
+      marks: dayMarks(t, range),
+      due: dueMark(t, range, today),
+    };
   });
   return { range, ticks: axisTicks(range), rows };
 };

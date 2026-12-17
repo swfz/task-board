@@ -75,7 +75,12 @@ test('windowOf: 開始日の 3 日前から終了日の 14 日後まで', () => 
 
 test('matchKey: 完全一致を優先する（類似の候補があっても曖昧にしない）', () => {
   const idx = indexOf([occ('2026-11-10', '資料を作る', 'aaaaaa'), occ('2026-11-10', '資料を作るA', 'bbbbbb')]);
-  assert.deepEqual(matchKey('資料を作る', idx, W, 'first'), { kind: 'exact', taskId: 'aaaaaa', key: '資料を作る', score: 1 });
+  assert.deepEqual(matchKey('資料を作る', idx, W, 'first'), {
+    kind: 'exact',
+    taskId: 'aaaaaa',
+    key: '資料を作る',
+    score: 1,
+  });
 });
 
 test('matchKey: 類似はしきい値 0.75 以上だけ。未満は不一致', () => {
@@ -106,7 +111,11 @@ test('matchKey: 1 位と 2 位の差が 0.05 未満なら曖昧。同じ ID の�
 });
 
 test('matchKey: first は初めて現れた日が期間内のものだけ。present は期間内にあれば候補', () => {
-  const idx = indexOf([occ('2026-10-01', '古いタスク', 'aaaaaa'), occ('2026-11-10', '古いタスク', 'aaaaaa'), occ('2026-11-27', '遅いタスク', 'bbbbbb')]);
+  const idx = indexOf([
+    occ('2026-10-01', '古いタスク', 'aaaaaa'),
+    occ('2026-11-10', '古いタスク', 'aaaaaa'),
+    occ('2026-11-27', '遅いタスク', 'bbbbbb'),
+  ]);
   assert.equal(matchKey('古いタスク', idx, W, 'first').kind, 'unmatched');
   assert.equal(matchKey('古いタスク', idx, W, 'present').kind, 'exact');
   // 終了日の 14 日後より後に初めて現れたものは候補にしない
@@ -146,18 +155,44 @@ test('planImport: 件数（完全一致 + 類似 + 曖昧 + 不一致 + ID な�
     const count = (k: string) => plan.items.filter((i) => i.match.kind === k).length;
     assert.equal(plan.items.length, 15);
     assert.deepEqual(
-      { exact: count('exact'), similar: count('similar'), ambiguous: count('ambiguous'), unmatched: count('unmatched'), noId: count('noId') },
+      {
+        exact: count('exact'),
+        similar: count('similar'),
+        ambiguous: count('ambiguous'),
+        unmatched: count('unmatched'),
+        noId: count('noId'),
+      },
       { exact: 9, similar: 1, ambiguous: 1, unmatched: 3, noId: 1 },
     );
-    assert.equal(count('exact') + count('similar') + count('ambiguous') + count('unmatched') + count('noId'), plan.items.length);
+    assert.equal(
+      count('exact') + count('similar') + count('ambiguous') + count('unmatched') + count('noId'),
+      plan.items.length,
+    );
     const actions = plan.items.filter((i) => i.kind === 'action').map((i) => i.match.kind);
     // 2026-11-02 の 8 件（8 件目はコードブロックの外）と、古い形式の 2026-11-28 の 2 件
-    assert.deepEqual(actions, ['exact', 'similar', 'noId', 'ambiguous', 'unmatched', 'exact', 'unmatched', 'exact', 'unmatched', 'exact']);
+    assert.deepEqual(actions, [
+      'exact',
+      'similar',
+      'noId',
+      'ambiguous',
+      'unmatched',
+      'exact',
+      'unmatched',
+      'exact',
+      'unmatched',
+      'exact',
+    ]);
     assert.equal(plan.changes.filter((c) => c.created).length, 4);
     assert.equal(plan.changes.filter((c) => !c.created).length, 2);
     // サブ項目の無い項目（コードブロックの外にだけある行）には節を足さない
-    assert.equal(plan.changes.reduce((n, c) => n + c.sections, 0), 4);
-    assert.equal(plan.changes.reduce((n, c) => n + c.logs, 0), 10);
+    assert.equal(
+      plan.changes.reduce((n, c) => n + c.sections, 0),
+      4,
+    );
+    assert.equal(
+      plan.changes.reduce((n, c) => n + c.logs, 0),
+      10,
+    );
   } finally {
     await removeDir(dir);
   }
@@ -180,12 +215,21 @@ test('import: 新しいコンテキストを作る。task は最新の行のキ�
     // 古い形式（コードブロックの外）の項目も取り込む。最新のノートにある → active
     const [old] = await byTaskId(store, 'old001');
     assert.equal(old.status, 'active');
-    assert.equal(old.body, `${markerOf('2026-11-28_2026-11-28.md', 2)}\n## 経緯（振り返り 2026-11-28）\n- 目的: 古い形式の目的\n- 背景: 古い形式の背景\n`);
-    assert.deepEqual(old.log.map((l) => `${l.date} ${l.text}`), ['2026-11-28 振り返りで Todo 化（会議イプシロン）']);
+    assert.equal(
+      old.body,
+      `${markerOf('2026-11-28_2026-11-28.md', 2)}\n## 経緯（振り返り 2026-11-28）\n- 目的: 古い形式の目的\n- 背景: 古い形式の背景\n`,
+    );
+    assert.deepEqual(
+      old.log.map((l) => `${l.date} ${l.text}`),
+      ['2026-11-28 振り返りで Todo 化（会議イプシロン）'],
+    );
     // サブ項目の無い項目は、作業ログだけ（本文は空）
     const [out] = await byTaskId(store, 'out001');
     assert.equal(out.body, '');
-    assert.deepEqual(out.log.map((l) => l.text), ['振り返りで Todo 化']);
+    assert.deepEqual(
+      out.log.map((l) => l.text),
+      ['振り返りで Todo 化'],
+    );
     assert.equal((await store.list()).length, 6);
   } finally {
     await removeDir(dir);
@@ -222,7 +266,10 @@ test('import: 既存のコンテキスト（本文で紐付くものも）には
     const c = (await store.get('ctxbykey0001'))!;
     const old = parse(before)!;
     assert.ok(c.body.startsWith(old.body), 'ユーザーの本文がそのまま先頭に残る');
-    assert.equal(c.body.slice(old.body.length), `\n${markerOf(RETRO_A, 1)}\n## 経緯（振り返り 2026-11-02）\n- 目的: ダミーの目的\n- 背景: ダミーの背景\n- 完了の定義: ダミーの完了の定義（推定）\n- 参考: [議事録](https://example.com/minutes/1)\n`);
+    assert.equal(
+      c.body.slice(old.body.length),
+      `\n${markerOf(RETRO_A, 1)}\n## 経緯（振り返り 2026-11-02）\n- 目的: ダミーの目的\n- 背景: ダミーの背景\n- 完了の定義: ダミーの完了の定義（推定）\n- 参考: [議事録](https://example.com/minutes/1)\n`,
+    );
     assert.equal(c.status, 'active');
     assert.equal(c.created, old.created);
     assert.notEqual(c.updated, old.updated);
@@ -252,7 +299,10 @@ test('import: 作業ログ（アクションアイテム・更新候補・除外
       '2026-11-28 振り返りの更新候補: 期限を延ばす',
     ]);
     const [gone] = await byTaskId(store, 'gone01');
-    assert.deepEqual(gone.log.map((l) => l.text), ['振り返りで Todo 化（会議デルタ）']);
+    assert.deepEqual(
+      gone.log.map((l) => l.text),
+      ['振り返りで Todo 化（会議デルタ）'],
+    );
     for (const l of gone.log) assert.match(l.id, /^[a-z0-9]{8}$/);
   } finally {
     await removeDir(dir);
@@ -410,7 +460,10 @@ test('出力 --show-unmatched: 不一致・曖昧の「ファイル名・通し�
     const out = lines.join('\n');
     assert.ok(out.includes(`${RETRO_A}#7: - [ ] まったく関係のない架空の作業`));
     assert.ok(out.includes(`${RETRO_A}#4: - [ ] テスト環境の設定ファイルを直す`));
-    assert.match(out, /ダミー案件の見積もりを山田様に送る（相談） \[due:: 2026-11-07\] → ダミー案件の見積もりを山田さんに送る（相談） \(0\.78\)/);
+    assert.match(
+      out,
+      /ダミー案件の見積もりを山田様に送る（相談） \[due:: 2026-11-07\] → ダミー案件の見積もりを山田さんに送る（相談） \(0\.78\)/,
+    );
     assert.deepEqual(formatUnmatched(plan), lines.slice(formatImport(plan, null).length + 1));
   } finally {
     await removeDir(dir);
@@ -421,7 +474,10 @@ test('出力 --show-unmatched: 不一致・曖昧の「ファイル名・通し�
 // レビューで足したケース
 
 test('matchKey: 同じキーの行が期間の外にだけあるときは、ほかのタスクへの類似一致に流さない', () => {
-  const idx = indexOf([occ('2026-10-01', '架空の資料を作る（定例）', 'aaaaaa'), occ('2026-11-10', '架空の資料を作る（定例2）', 'bbbbbb')]);
+  const idx = indexOf([
+    occ('2026-10-01', '架空の資料を作る（定例）', 'aaaaaa'),
+    occ('2026-11-10', '架空の資料を作る（定例2）', 'bbbbbb'),
+  ]);
   assert.equal(matchKey('架空の資料を作る（定例）', idx, W, 'first').kind, 'unmatched');
 });
 
@@ -434,7 +490,10 @@ test('import: 振り返り材料を作り直して通し番号がずれても、
     const text = await readText(path);
     await writeText(path, text.replace(/- \[ \] 架空の資料を作る（定例ベータ）[^\n]*\n( {4}[^\n]*\n)+/, ''));
     const r2 = await run(false);
-    assert.equal(r2.plan.changes.reduce((n, c) => n + c.sections, 0), 0);
+    assert.equal(
+      r2.plan.changes.reduce((n, c) => n + c.sections, 0),
+      0,
+    );
     const [gone] = await byTaskId(store, 'gone01');
     assert.equal(gone.body.match(/## 経緯/g)!.length, 1);
   } finally {
@@ -454,13 +513,19 @@ test('import: 2 つの ID が同じ既存のコンテキスト（本文で紐付
       '---\nid: ctxweekly001\ntask: "週次の定例資料を書く"\ncreated: 2026-11-04T00:00:00.000Z\nupdated: 2026-11-04T00:00:00.000Z\nstatus: done\n---\n\nメモ\n',
     );
     const retroFile = (name: string) =>
-      writeText(`${retro}/${name}`, '### アクションアイテム（Todo 貼り付け用）\n\n#### 既存 Todo の更新候補\n\n- `週次の定例資料を書く` → [x] にする\n');
+      writeText(
+        `${retro}/${name}`,
+        '### アクションアイテム（Todo 貼り付け用）\n\n#### 既存 Todo の更新候補\n\n- `週次の定例資料を書く` → [x] にする\n',
+      );
     await retroFile('2026-11-04_2026-11-04.md');
     await retroFile('2026-11-11_2026-11-11.md');
     const r = await run(false);
     assert.deepEqual(r.result!.changedSkipped, []);
     const c = (await store.get('ctxweekly001'))!;
-    assert.deepEqual(c.log.map((l) => l.date), ['2026-11-04', '2026-11-11']);
+    assert.deepEqual(
+      c.log.map((l) => l.date),
+      ['2026-11-04', '2026-11-11'],
+    );
     assert.equal(c.status, 'done');
     const after = await snapshot(contexts);
     const r2 = await run(false);
@@ -475,7 +540,10 @@ test('import: 2 つの ID が同じ既存のコンテキスト（本文で紐付
 // 照合キー（行末のリンク・タグを除く）
 
 test('retroKey: normalizeKey の結果から [[...]]（エイリアス付きも）と #タグ を除き、空白をまとめる', () => {
-  assert.equal(retroKey('- [ ] 架空の資料を作る（定例） [[work/tasks/a|資料]] [due:: 2026-11-10] [id:: abc234]  '), '架空の資料を作る（定例）');
+  assert.equal(
+    retroKey('- [ ] 架空の資料を作る（定例） [[work/tasks/a|資料]] [due:: 2026-11-10] [id:: abc234]  '),
+    '架空の資料を作る（定例）',
+  );
   assert.equal(retroKey('- [ ] 架空の資料を作る（定例） #周知待ち [[work/tasks/b]]'), '架空の資料を作る（定例）');
   assert.equal(retroKey('架空の  資料を作る（定例）'), '架空の 資料を作る（定例）');
 });
@@ -503,7 +571,10 @@ test('照合: 末尾にリンクを足した Todo の行と完全一致する（
 });
 
 test('照合: タグを付けた Todo の行と完全一致する', async () => {
-  const r = await matchInVault(['- [ ] 架空の手順書を配る（会議シータ） #周知待ち [id:: tag234]'], '- [ ] 架空の手順書を配る（会議シータ）');
+  const r = await matchInVault(
+    ['- [ ] 架空の手順書を配る（会議シータ） #周知待ち [id:: tag234]'],
+    '- [ ] 架空の手順書を配る（会議シータ）',
+  );
   assert.deepEqual({ kind: r.kind, taskId: r.taskId }, { kind: 'exact', taskId: 'tag234' });
 });
 

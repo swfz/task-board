@@ -4,17 +4,21 @@ Obsidian のデイリーノートの `## Todo` を Web 画面で見て操作し�
 
 ## コマンド
 
-| 用途 | コマンド |
-|---|---|
-| 依存のインストール | `pnpm install --frozen-lockfile` |
-| 単体テスト | `pnpm test`(`node --test "src/**/*.test.ts"`。`src/server.test.ts` はサーバーを別プロセスで起動して HTTP の層を確かめる) |
-| 型チェック | `pnpm typecheck`(`tsc --noEmit`) |
-| 起動 | `pnpm start`(http://127.0.0.1:48731/。`OBSIDIAN_VAULT` が必要。下の「ダミーの Vault で起動する」) |
-| 既存タスクへの ID の一括付与 | `pnpm assign-ids -- --date YYYY-MM-DD [--backfill] --dry-run` |
-| 振り返り材料の取り込み | `pnpm import-retro -- --dry-run [--from YYYY-MM-DD] [--show-unmatched]` |
+| 用途                         | コマンド                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 依存のインストール           | `pnpm install --frozen-lockfile`                                                                                         |
+| 単体テスト                   | `pnpm test`(`node --test "src/**/*.test.ts"`。`src/server.test.ts` はサーバーを別プロセスで起動して HTTP の層を確かめる) |
+| 型チェック                   | `pnpm typecheck`(`tsc --noEmit`)                                                                                         |
+| 起動                         | `pnpm start`(http://127.0.0.1:48731/。`OBSIDIAN_VAULT` が必要。下の「ダミーの Vault で起動する」)                        |
+| 既存タスクへの ID の一括付与 | `pnpm assign-ids -- --date YYYY-MM-DD [--backfill] --dry-run`                                                            |
+| 振り返り材料の取り込み       | `pnpm import-retro -- --dry-run [--from YYYY-MM-DD] [--show-unmatched]`                                                  |
+| 整形                         | `pnpm format`(prettier。確認だけなら `pnpm format:check`。`fixtures/` と `pnpm-lock.yaml` は `.prettierignore` で除外)   |
+| lint                         | `pnpm lint`(Biome)                                                                                                       |
 
 - `assign-ids` / `import-retro` は Vault のノートやコンテキストを書き換える(副作用がある)。エージェントが試すときは必ず `--dry-run` を付け、`OBSIDIAN_VAULT` などは `fixtures/` を複製した一時ディレクトリに向ける
 - CI(`.github/workflows/ci.yml`)は `pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm test`
+- コミット時は lefthook(`lefthook.yml`)がステージしたファイルへの `prettier --check` と、`pnpm lint` / `pnpm typecheck` を実行する。clone 後に一度 `GIT_CONFIG_GLOBAL=/dev/null pnpm exec lefthook install` で `.git/hooks/` に入れる
+  - グローバルの `core.hooksPath` を使っている環境では素の `lefthook install` が失敗するため、インストール時だけグローバル設定を隠す。同じ理由で `prepare` / `postinstall` での自動インストールはしない(`pnpm-workspace.yaml` の `allowBuilds` で lefthook の postinstall を止めている)
 
 ## 前提
 

@@ -87,12 +87,15 @@ export const parseEpic = (text: string): EpicContext | null => {
   const name = parseJson(fm.name ?? '');
   if (!ID_RE.test(fm.id ?? '') || fm.kind !== 'epic' || typeof name !== 'string' || !name) return null;
   const aliasesRaw = fm.aliases ? parseJson(fm.aliases) : [];
-  const aliases = Array.isArray(aliasesRaw) ? aliasesRaw.filter((a): a is string => typeof a === 'string' && a !== '') : [];
+  const aliases = Array.isArray(aliasesRaw)
+    ? aliasesRaw.filter((a): a is string => typeof a === 'string' && a !== '')
+    : [];
   let log: WorkLogEntry[] = [];
   let logRaw: string | undefined;
   if (fm.log) {
     const arr = parseJson(fm.log);
-    if (Array.isArray(arr) && arr.every(isLogEntry)) log = arr.map(({ id, date, text, created }) => ({ id, date, text, created }));
+    if (Array.isArray(arr) && arr.every(isLogEntry))
+      log = arr.map(({ id, date, text, created }) => ({ id, date, text, created }));
     else logRaw = fm.log;
   }
   let body = text.slice(m[0].length);
@@ -130,7 +133,9 @@ export class EpicContextStore {
 
   private async names(): Promise<string[]> {
     try {
-      return (await readdir(this.dir, { withFileTypes: true })).filter((e) => e.isFile() && FILE_RE.test(e.name)).map((e) => e.name);
+      return (await readdir(this.dir, { withFileTypes: true }))
+        .filter((e) => e.isFile() && FILE_RE.test(e.name))
+        .map((e) => e.name);
     } catch (e) {
       if (isNotFound(e)) return [];
       throw e;
@@ -190,13 +195,23 @@ export class EpicContextStore {
   }
 
   /** 変更があるときだけ書く */
-  async update(id: string, patch: Partial<Pick<EpicContext, 'body' | 'log' | 'name' | 'aliases' | 'sessions'>>): Promise<EpicContext | null> {
+  async update(
+    id: string,
+    patch: Partial<Pick<EpicContext, 'body' | 'log' | 'name' | 'aliases' | 'sessions'>>,
+  ): Promise<EpicContext | null> {
     const c = await this.get(id);
     if (!c) return null;
     if (patch.log && c.logRaw !== undefined) throw new LogFormatError(id);
     if (patch.sessions && c.sessionsRaw !== undefined) throw new SessionFormatError(id);
     const next = { ...c, ...patch };
-    if (next.body === c.body && next.log === c.log && next.name === c.name && next.aliases === c.aliases && next.sessions === c.sessions) return c;
+    if (
+      next.body === c.body &&
+      next.log === c.log &&
+      next.name === c.name &&
+      next.aliases === c.aliases &&
+      next.sessions === c.sessions
+    )
+      return c;
     next.updated = nowIso();
     await this.write(next);
     return next;
@@ -230,7 +245,8 @@ export class EpicContextStore {
    */
   async rename(from: string, to: string): Promise<EpicContext> {
     if (from === to) return await this.ensure(from);
-    if (await this.getByName(to)) throw new EpicExistsError(`「${to}」のエピックにはすでに背景や作業ログがあるため、この名前には変えられません`);
+    if (await this.getByName(to))
+      throw new EpicExistsError(`「${to}」のエピックにはすでに背景や作業ログがあるため、この名前には変えられません`);
     const c = await this.ensure(from);
     const aliases = [...c.aliases.filter((a) => a !== to && a !== from), from];
     return (await this.update(c.id, { name: to, aliases }))!;

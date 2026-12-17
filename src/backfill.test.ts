@@ -13,7 +13,13 @@ const DATE = '2026-11-30';
 const setup = async () => {
   const f = await makeBackfillFixture();
   const notes = `${f.vault}/daily_note`;
-  return { ...f, v: new Vault(f.vault, f.backup), store: new ContextStore(f.contexts), notes, p: (d: string) => `${notes}/${d}.md` };
+  return {
+    ...f,
+    v: new Vault(f.vault, f.backup),
+    store: new ContextStore(f.contexts),
+    notes,
+    p: (d: string) => `${notes}/${d}.md`,
+  };
 };
 
 const snapshot = async (dir: string): Promise<Map<string, string>> => {
@@ -23,7 +29,8 @@ const snapshot = async (dir: string): Promise<Map<string, string>> => {
 };
 
 /** 今日のノートで、本文が prefix で始まる行の ID */
-const todayId = (text: string, prefix: string): string => taskIdOf(text.split('\n').find((l) => l.startsWith(prefix))!)!;
+const todayId = (text: string, prefix: string): string =>
+  taskIdOf(text.split('\n').find((l) => l.startsWith(prefix))!)!;
 
 test('backfill dry-run: どのファイルも書かず、バックアップも取らない。予定は ID・日付・件数で返す', async () => {
   const { dir, v, store, notes, backup } = await setup();
@@ -35,8 +42,14 @@ test('backfill dry-run: どのファイルも書かず、バックアップも�
     assert.equal(r.applied, null);
     // 今日のノートで新しく振るのは ID の無い未完了行 5 件
     assert.equal(r.plan.length, 5);
-    assert.deepEqual(r.backfill.notes.map((n) => n.date), ['2026-11-29', '2026-11-28', '2026-11-27', '2026-11-26']);
-    assert.equal(r.backfill.notes.reduce((n, x) => n + x.edits.length, 0), 7);
+    assert.deepEqual(
+      r.backfill.notes.map((n) => n.date),
+      ['2026-11-29', '2026-11-28', '2026-11-27', '2026-11-26'],
+    );
+    assert.equal(
+      r.backfill.notes.reduce((n, x) => n + x.edits.length, 0),
+      7,
+    );
     // dry-run では予定した ID をメモリ上で使う（経費B の予定 ID が過去の行に付く予定になる）
     const lines = (await readText(`${notes}/${DATE}.md`)).split('\n');
     const expenseLine = lines.findIndex((l) => l.startsWith('- [ ] 経費B'));
@@ -60,7 +73,10 @@ test('backfill: 過去の同じタスクの行に同じ ID が付き、ID 以外
     const gap = todayId(today, '- [ ] 間が空いた');
 
     // 書き換えたのは過去の 4 ファイル + 今日のノート。ほかは同じ
-    const changed = [...after].filter(([k, s]) => before.get(k) !== s).map(([k]) => k).sort();
+    const changed = [...after]
+      .filter(([k, s]) => before.get(k) !== s)
+      .map(([k]) => k)
+      .sort();
     assert.deepEqual(changed, ['2026-11-26.md', '2026-11-27.md', '2026-11-28.md', '2026-11-29.md', `${DATE}.md`]);
 
     // 変わった行は ID を足しただけ。行数・末尾改行の有無も保つ
@@ -121,7 +137,10 @@ test('backfill: 別の ID を持つ行と、今日の 2 つのタスクから別
     const r = await assignIdsWithBackfill(v, store, DATE, false);
     const today = await readText(`${notes}/${DATE}.md`);
     const other = todayId(today, '- [ ] 別IDの過去行');
-    const [same1, same2] = today.split('\n').filter((l) => l.startsWith('- [ ] 同じ本文')).map((l) => taskIdOf(l)!);
+    const [same1, same2] = today
+      .split('\n')
+      .filter((l) => l.startsWith('- [ ] 同じ本文'))
+      .map((l) => taskIdOf(l)!);
     const expected = [
       { id: other, date: '2026-11-29' },
       { id: same1, date: '2026-11-29' },
@@ -162,15 +181,24 @@ test('backfill: 計画の後に変更されたノートは飛ばして数え、�
     const today = await v.readNote(DATE);
     const plan = await planBackfill(v, DATE, today.lines);
     // 今日のノートに ID のあるもの（資料A・完了したタスク）だけが対象: 11-29 と 11-27
-    assert.deepEqual(plan.notes.map((n) => n.date), ['2026-11-29', '2026-11-27']);
+    assert.deepEqual(
+      plan.notes.map((n) => n.date),
+      ['2026-11-29', '2026-11-27'],
+    );
     const edited = `${await readText(`${notes}/2026-11-29.md`)}- [ ] Obsidian で足した行\n`;
     await writeText(`${notes}/2026-11-29.md`, edited);
     const r = await applyBackfill(v, plan);
     assert.deepEqual(r.changedSkipped, ['2026-11-29']);
-    assert.deepEqual(r.written.map((n) => n.date), ['2026-11-27']);
+    assert.deepEqual(
+      r.written.map((n) => n.date),
+      ['2026-11-27'],
+    );
     assert.equal(await readText(`${notes}/2026-11-29.md`), edited);
     assert.equal(taskIdOf((await readText(`${notes}/2026-11-27.md`)).split('\n')[3]), 'aaaaa2');
-    assert.deepEqual((await listDir(backup)).map((n) => n.slice(0, 10)), ['2026-11-27']);
+    assert.deepEqual(
+      (await listDir(backup)).map((n) => n.slice(0, 10)),
+      ['2026-11-27'],
+    );
   } finally {
     await removeDir(dir);
   }
@@ -184,7 +212,10 @@ test('backfill: CRLF のノートにも ID を書き、CRLF を保つ（ID は \
     const r = await assignIdsWithBackfill(v, store, DATE, false);
     assert.ok(r.applied!.written.some((n) => n.date === '2026-11-26'));
     const id = todayId(await readText(`${notes}/${DATE}.md`), '- [ ] 経費Bを精算する');
-    assert.equal(await readText(`${notes}/2026-11-26.md`), crlf.replace('経費Bを精算する', `経費Bを精算する [id:: ${id}]`));
+    assert.equal(
+      await readText(`${notes}/2026-11-26.md`),
+      crlf.replace('経費Bを精算する', `経費Bを精算する [id:: ${id}]`),
+    );
   } finally {
     await removeDir(dir);
   }
@@ -196,18 +227,25 @@ test('formatBackfill: 出力は ID・日付・件数だけで、本文を含ま�
     const bodies = new Set<string>();
     for (const text of (await snapshot(notes)).values()) {
       for (const l of text.split('\n')) {
-        const body = l.replace(/^\s*- (\[.\] )?/, '').replace(/\[(due|id)::[^\]]*\]|\^\w+/g, '').trim();
+        const body = l
+          .replace(/^\s*- (\[.\] )?/, '')
+          .replace(/\[(due|id)::[^\]]*\]|\^\w+/g, '')
+          .trim();
         if (body && !l.startsWith('#')) bodies.add(body);
       }
     }
     assert.ok(bodies.size > 5);
     const dry = await assignIdsWithBackfill(v, store, DATE, true);
     const real = await assignIdsWithBackfill(v, store, DATE, false);
-    for (const [r, label] of [[dry, 'dry'], [real, 'real']] as const) {
+    for (const [r, label] of [
+      [dry, 'dry'],
+      [real, 'real'],
+    ] as const) {
       const out = formatBackfill(r.backfill, r.applied, backup).join('\n');
       for (const b of bodies) assert.equal(out.includes(b), false, `${label}: 本文が出ている`);
       // 本文の一部（4 文字の連続した部分）も出ていない
-      for (const b of bodies) for (let i = 0; i + 4 <= b.length; i++) assert.equal(out.includes(b.slice(i, i + 4)), false);
+      for (const b of bodies)
+        for (let i = 0; i + 4 <= b.length; i++) assert.equal(out.includes(b.slice(i, i + 4)), false);
     }
     const out = formatBackfill(real.backfill, real.applied, backup);
     assert.ok(out.includes('書き換えた: 4 ファイル / 7 行'));
@@ -246,8 +284,14 @@ test('backfill: 今日のノートが CRLF でも LF と同じ行に ID を付�
     await writeText(path, original.replaceAll('\n', '\r\n'));
     const a = await assignIdsWithBackfill(lf.v, lf.store, DATE, false);
     const b = await assignIdsWithBackfill(crlf.v, crlf.store, DATE, false);
-    assert.deepEqual(b.plan.map((p) => p.line), a.plan.map((p) => p.line));
-    assert.deepEqual(b.applied!.written.map((n) => n.date), a.applied!.written.map((n) => n.date));
+    assert.deepEqual(
+      b.plan.map((p) => p.line),
+      a.plan.map((p) => p.line),
+    );
+    assert.deepEqual(
+      b.applied!.written.map((n) => n.date),
+      a.applied!.written.map((n) => n.date),
+    );
     const text = await readText(path);
     assert.equal(text.includes('\r\r'), false);
     assert.equal((text.match(/\r\n/g) ?? []).length, (text.match(/\n/g) ?? []).length);
@@ -263,7 +307,10 @@ test('backfill: 足す ID がそのノートのほかの場所（サブ項目な
   const { dir, v, store, notes } = await setup();
   try {
     const path = `${notes}/2026-11-27.md`;
-    const text = (await readText(path)).replace('- [ ] 資料Aの下書きを作る', '- [ ] 資料Aの下書きを作る\n    - メモ [id:: aaaaa2]');
+    const text = (await readText(path)).replace(
+      '- [ ] 資料Aの下書きを作る',
+      '- [ ] 資料Aの下書きを作る\n    - メモ [id:: aaaaa2]',
+    );
     await writeText(path, text);
     const r = await assignIdsWithBackfill(v, store, DATE, false);
     assert.ok(r.backfill.conflicts.some((c) => c.id === 'aaaaa2' && c.date === '2026-11-27'));

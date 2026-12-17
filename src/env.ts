@@ -2,7 +2,9 @@
 export function vaultRoot(env: NodeJS.ProcessEnv = process.env): string {
   const root = env.OBSIDIAN_VAULT;
   if (!root) {
-    console.error('OBSIDIAN_VAULT が未設定です。.env（.env.example を参照）か環境変数で Vault のルートを指定してください');
+    console.error(
+      'OBSIDIAN_VAULT が未設定です。.env（.env.example を参照）か環境変数で Vault のルートを指定してください',
+    );
     process.exit(2);
   }
   return root;

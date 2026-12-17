@@ -177,7 +177,9 @@ export const applyBackfill = async (vault: Vault, plan: BackfillPlan): Promise<B
 };
 
 /** ID ごとの「ノートの件数、最古の日付、最新の日付」 */
-export const summarizeById = (notes: BackfillNote[]): { id: string; count: number; oldest: string; newest: string }[] => {
+export const summarizeById = (
+  notes: BackfillNote[],
+): { id: string; count: number; oldest: string; newest: string }[] => {
   const byId = new Map<string, string[]>();
   for (const n of notes) for (const e of n.edits) byId.set(e.id, [...(byId.get(e.id) ?? []), n.date]);
   return [...byId]

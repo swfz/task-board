@@ -74,7 +74,8 @@ export const taskDetail = async (deps: TaskDetailDeps, taskId: string): Promise<
   if (!state.note) throw new NotFoundError('表示できるデイリーノートがありません');
   const noteDate = state.note.date;
   const rows = state.tasks.filter((t) => t.taskId === taskId);
-  if (rows.length > 1) throw new ConflictError(`ID ${taskId} が複数の行に書かれています。重複した行の [id:: ] を直してください`);
+  if (rows.length > 1)
+    throw new ConflictError(`ID ${taskId} が複数の行に書かれています。重複した行の [id:: ] を直してください`);
 
   let found: TaskDetail['found'];
   let date: string;
@@ -124,12 +125,15 @@ export const taskDetail = async (deps: TaskDetailDeps, taskId: string): Promise<
   context ??= (await deps.store.list()).find((c) => c.taskId === taskId && c.status !== 'deleted') ?? null;
 
   const epic = task.epic ? await deps.epicStore.getByName(task.epic) : null;
-  const refLinks = collectLinks([
-    { source: 'サブ項目', texts: task.children },
-    { source: 'Todo', texts: [task.body] },
-    { source: 'コンテキスト', texts: [context?.body ?? ''] },
-    { source: '作業ログ', texts: (context?.log ?? []).map((l) => l.text) },
-  ], 'コンテキスト'); // 画面と同じく、コンテキストで直した表示名を優先する
+  const refLinks = collectLinks(
+    [
+      { source: 'サブ項目', texts: task.children },
+      { source: 'Todo', texts: [task.body] },
+      { source: 'コンテキスト', texts: [context?.body ?? ''] },
+      { source: '作業ログ', texts: (context?.log ?? []).map((l) => l.text) },
+    ],
+    'コンテキスト',
+  ); // 画面と同じく、コンテキストで直した表示名を優先する
   return {
     found,
     noteDate,
@@ -137,13 +141,15 @@ export const taskDetail = async (deps: TaskDetailDeps, taskId: string): Promise<
     task,
     context: context
       ? {
-        id: context.id,
-        status: context.status,
-        updated: context.updated,
-        body: context.body,
-        log: context.log,
-        ...(context.sessionsRaw !== undefined ? { sessions: [], sessionsBroken: true as const } : { sessions: context.sessions ?? [] }),
-      }
+          id: context.id,
+          status: context.status,
+          updated: context.updated,
+          body: context.body,
+          log: context.log,
+          ...(context.sessionsRaw !== undefined
+            ? { sessions: [], sessionsBroken: true as const }
+            : { sessions: context.sessions ?? [] }),
+        }
       : null,
     epicContext: epic ? { id: epic.id, name: epic.name, updated: epic.updated, body: epic.body } : null,
     refLinks,

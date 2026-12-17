@@ -21,7 +21,10 @@ test('ContextStore: 作成・更新・一覧。変更が無ければ updated を
   try {
     const store = new ContextStore(`${dir}/nested`);
     const c = await store.create('key', 'body');
-    assert.deepEqual((await store.list()).map((x) => x.id), [c.id]);
+    assert.deepEqual(
+      (await store.list()).map((x) => x.id),
+      [c.id],
+    );
     const same = await store.update(c.id, { body: 'body' });
     assert.deepEqual(same?.updated, c.updated);
     await new Promise((r) => setTimeout(r, 5));
@@ -52,7 +55,12 @@ test('serialize / parse: 作業ログは frontmatter の log に 1 行の JSON �
   assert.deepEqual(fm.split('\n').filter((l) => l.startsWith('log: ')).length, 1);
   assert.deepEqual(parse(text), c);
   // ログが無ければ log 行を書かない
-  assert.deepEqual(serialize({ ...c, log: [] }).split('\n---\n')[0].includes('\nlog:'), false);
+  assert.deepEqual(
+    serialize({ ...c, log: [] })
+      .split('\n---\n')[0]
+      .includes('\nlog:'),
+    false,
+  );
 });
 
 test('parse: 読めない log は元の文字列のまま残し、書き戻しても消さない', async () => {
@@ -85,14 +93,20 @@ test('ContextStore: 作業ログの追加・削除。本文は変えない', asy
     await store.addLog(c.id, e1);
     await store.addLog(c.id, e2);
     let got = await store.get(c.id);
-    assert.deepEqual(got?.log.map((e) => [e.date, e.text]), [
-      ['2026-11-28', '調査した'],
-      ['2026-11-30', '実装した'],
-    ]);
+    assert.deepEqual(
+      got?.log.map((e) => [e.date, e.text]),
+      [
+        ['2026-11-28', '調査した'],
+        ['2026-11-30', '実装した'],
+      ],
+    );
     assert.deepEqual(got?.body, '本文');
     assert.notDeepEqual(await store.removeLog(c.id, e1.id), null);
     got = await store.get(c.id);
-    assert.deepEqual(got?.log.map((e) => e.id), [e2.id]);
+    assert.deepEqual(
+      got?.log.map((e) => e.id),
+      [e2.id],
+    );
     assert.deepEqual(await store.removeLog(c.id, e1.id), null);
     assert.deepEqual(await store.addLog('zzzzzzzzzzzz', e1), null);
   } finally {
@@ -120,10 +134,23 @@ test('removeLog: log が読めないコンテキストでは LogFormatError（40
 });
 
 test('serialize / parse / update: taskId は任意。taskId だけの変更も書き、undefined で消す', async () => {
-  const c = parse(serialize({ id: 'abcdefghijk1', task: 'a', taskId: 'k7m2qx', created: 'c', updated: 'u', status: 'active', body: '本文', log: [] }));
+  const c = parse(
+    serialize({
+      id: 'abcdefghijk1',
+      task: 'a',
+      taskId: 'k7m2qx',
+      created: 'c',
+      updated: 'u',
+      status: 'active',
+      body: '本文',
+      log: [],
+    }),
+  );
   assert.equal(c?.taskId, 'k7m2qx');
   assert.equal(c?.body, '本文');
-  const none = parse(serialize({ id: 'abcdefghijk1', task: 'a', created: 'c', updated: 'u', status: 'active', body: '', log: [] }));
+  const none = parse(
+    serialize({ id: 'abcdefghijk1', task: 'a', created: 'c', updated: 'u', status: 'active', body: '', log: [] }),
+  );
   assert.equal(none && 'taskId' in none, false);
   const dir = await tempDir();
   try {

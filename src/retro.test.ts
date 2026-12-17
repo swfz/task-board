@@ -19,8 +19,14 @@ test('parseRetro: アクションアイテムとサブ項目を読む。通し�
   assert.equal(r.start, '2026-11-02');
   assert.equal(r.end, '2026-11-02');
   assert.equal(r.actions.length, 8);
-  assert.deepEqual(r.actions.map((a) => a.no), [1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.deepEqual(r.actions.map((a) => a.inCode), [true, true, true, true, true, true, true, false]);
+  assert.deepEqual(
+    r.actions.map((a) => a.no),
+    [1, 2, 3, 4, 5, 6, 7, 8],
+  );
+  assert.deepEqual(
+    r.actions.map((a) => a.inCode),
+    [true, true, true, true, true, true, true, false],
+  );
   const a = r.actions[0];
   assert.equal(a.raw, '- [ ] 架空の資料を作る（定例ベータ） [due:: 2026-11-10]');
   assert.deepEqual(a.lines, [
@@ -29,11 +35,17 @@ test('parseRetro: アクションアイテムとサブ項目を読む。通し�
     '- 完了の定義: ダミーの完了の定義（推定）',
     '- 参考: [議事録](https://example.com/minutes/1)',
   ]);
-  assert.deepEqual(a.subItems.map((s) => s.label), ['目的', '背景', '完了の定義', '参考']);
+  assert.deepEqual(
+    a.subItems.map((s) => s.label),
+    ['目的', '背景', '完了の定義', '参考'],
+  );
   assert.equal(a.subItems[3].text, '[議事録](https://example.com/minutes/1)');
   // [x] の項目と「完了」のサブ項目
   assert.equal(r.actions[5].raw, '- [x] 消えたタスクを調べる（会議デルタ）');
-  assert.deepEqual(r.actions[5].subItems.map((s) => s.label), ['目的', '完了']);
+  assert.deepEqual(
+    r.actions[5].subItems.map((s) => s.label),
+    ['目的', '完了'],
+  );
 });
 
 test('parseRetro: 最初の小見出しより前なら、コードブロックの外の項目も読む。中と外の重複は 1 件にまとめる', async () => {
@@ -50,7 +62,13 @@ test('parseRetro: 最初の小見出しより前なら、コードブロック�
 test('parseRetro: ほかの節・ほかの小見出し・トップレベルでない - [ ] 行は拾わない', async () => {
   const r = parseRetro('2026-11-02_2026-11-02.md', await fixture('2026-11-02_2026-11-02.md'));
   const raws = r.actions.map((a) => a.raw).join('\n');
-  for (const s of ['やったことリストの行', '周知待ちの行', '期間サマリの行', 'ネストした Todo 風の行', '説明の箇条書き']) {
+  for (const s of [
+    'やったことリストの行',
+    '周知待ちの行',
+    '期間サマリの行',
+    'ネストした Todo 風の行',
+    '説明の箇条書き',
+  ]) {
     assert.ok(!raws.includes(s), s);
   }
 });
@@ -75,7 +93,10 @@ test('parseRetro: 中と外の重複で、先に読んだ方にサブ項目が�
 test('parseRetro: コードブロックの無い古い形式でも、アクションアイテムとサブ項目を読む。更新候補も読む', async () => {
   const r = parseRetro('2026-11-28_2026-11-28.md', await fixture('2026-11-28_2026-11-28.md'));
   assert.equal(r.actions.length, 2);
-  assert.deepEqual(r.actions.map((a) => a.inCode), [false, false]);
+  assert.deepEqual(
+    r.actions.map((a) => a.inCode),
+    [false, false],
+  );
   assert.equal(r.actions[1].raw, '- [ ] 古い形式から取り込むタスク（会議イプシロン）');
   assert.deepEqual(r.actions[1].lines, ['- 目的: 古い形式の目的', '- 背景: 古い形式の背景']);
   assert.equal(r.updates.length, 1);
@@ -98,7 +119,12 @@ test('parseRetro: 更新候補（複数のバッククォート・サブ項目�
   assert.equal(r.excluded.length, 1);
   assert.deepEqual(
     { ...r.excluded[0] },
-    { kind: 'excluded', no: 1, description: '週報の書式を整える（チーム定例）', target: '週報のテンプレートを見直す（チーム定例）' },
+    {
+      kind: 'excluded',
+      no: 1,
+      description: '週報の書式を整える（チーム定例）',
+      target: '週報のテンプレートを見直す（チーム定例）',
+    },
   );
 });
 

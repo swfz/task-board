@@ -21,7 +21,10 @@ const SEP_RE_G = /\r?\n/g;
 export const splitLines = (text: string): string[] => text.split(SEP_RE);
 
 /** 行と区切りに分ける。書き戻す処理に使う */
-export const parseLines = (text: string): NoteLines => ({ lines: text.split(SEP_RE), seps: text.match(SEP_RE_G) ?? [] });
+export const parseLines = (text: string): NoteLines => ({
+  lines: text.split(SEP_RE),
+  seps: text.match(SEP_RE_G) ?? [],
+});
 
 /** 行を区切りで繋ぐ。seps の数が lines.length - 1 でなければエラー（行数の変わる編集は insertLines / deleteLines を使う） */
 export const joinLines = ({ lines, seps }: NoteLines): string => {

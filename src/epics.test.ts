@@ -3,7 +3,13 @@ import { test } from 'node:test';
 import type { EpicNoteTask, EpicSummary } from './epics.ts';
 import { epicMembers, epicStats } from './epics.ts';
 
-const t = (key: string, status: string, epic: string | null, taskId: string | null = null, due: string | null = null): EpicNoteTask => ({
+const t = (
+  key: string,
+  status: string,
+  epic: string | null,
+  taskId: string | null = null,
+  due: string | null = null,
+): EpicNoteTask => ({
   key,
   status,
   epic,
@@ -15,7 +21,10 @@ const counts = (r: EpicSummary[]) => r.map(({ completed: _, ...s }) => s);
 
 test('epicStats: 完了は過去のノートからも数え、未完了は表示中のノートにあるものだけ。一番近い期限を出す', () => {
   const r = epicStats([
-    { date: '2026-12-03', tasks: [t('a', ' ', 'DB', 'ia', '2026-12-10'), t('b', '/', 'DB', null, '2026-12-05'), t('c', ' ', null)] },
+    {
+      date: '2026-12-03',
+      tasks: [t('a', ' ', 'DB', 'ia', '2026-12-10'), t('b', '/', 'DB', null, '2026-12-05'), t('c', ' ', null)],
+    },
     { date: '2026-12-02', tasks: [t('a', ' ', 'DB', 'ia'), t('d', 'x', 'DB'), t('e', 'x', '採用')] },
     { date: '2026-12-01', tasks: [t('f', ' ', 'DB'), t('g', '-', 'DB'), t('h', 'X', 'DB', 'ih')] },
   ]);
@@ -93,7 +102,15 @@ test('epicStats: 表示中のノートで使われている名前は、以前の
     ],
     new Map([['DB', 'DB移行']]),
   );
-  assert.deepEqual(counts(r).map((e) => [e.name, e.total, e.done]).sort(), [['DB', 2, 1], ['DB移行', 1, 0]]);
+  assert.deepEqual(
+    counts(r)
+      .map((e) => [e.name, e.total, e.done])
+      .sort(),
+    [
+      ['DB', 2, 1],
+      ['DB移行', 1, 0],
+    ],
+  );
 });
 
 test('epicMembers: 対象タスクの件数は epicStats の total・done と一致する（aliases・表示中の名前・ID の後付け・重複）', () => {
@@ -111,7 +128,10 @@ test('epicMembers: 対象タスクの件数は epicStats の total・done と一
     { date: '2026-12-02', tasks: [t('c', 'x', '旧'), t('d', 'x', '新', 'id'), t('e', 'x', 'DB')] },
     { date: '2026-12-01', tasks: [t('c', 'x', '旧'), t('d', ' ', '新', 'id'), t('f', 'x', '新'), t('a', 'x', '新')] },
   ];
-  const aliases = new Map([['旧', '新'], ['DB', '新']]);
+  const aliases = new Map([
+    ['旧', '新'],
+    ['DB', '新'],
+  ]);
   const members = epicMembers(notes, aliases);
   const stats = epicStats(notes, aliases);
   for (const s of stats) {
@@ -120,16 +140,22 @@ test('epicMembers: 対象タスクの件数は epicStats の total・done と一
     assert.equal(m.completed.length, s.done, s.name);
   }
   const m = members.get('新')!;
-  assert.deepEqual(m.open.map((o) => [o.key, o.taskId, o.line]), [['a', 'ia', 1]]);
-  // 完了には照合キーと一番新しい出現の日（遡りの起点）を持たせる。完了日は続けて完了だった一番古い日
   assert.deepEqual(
-    m.completed.map((c) => [c.key, c.taskId, c.doneDate, c.lastDate]).sort(),
-    [
-      ['c', null, '2026-12-01', '2026-12-02'],
-      ['d', 'id', '2026-12-02', '2026-12-03'],
-      ['f', null, '2026-12-01', '2026-12-01'],
-    ],
+    m.open.map((o) => [o.key, o.taskId, o.line]),
+    [['a', 'ia', 1]],
   );
-  assert.deepEqual(members.get('DB')!.open.map((o) => o.key), ['b']);
-  assert.deepEqual(members.get('DB')!.completed.map((o) => o.key), ['e']);
+  // 完了には照合キーと一番新しい出現の日（遡りの起点）を持たせる。完了日は続けて完了だった一番古い日
+  assert.deepEqual(m.completed.map((c) => [c.key, c.taskId, c.doneDate, c.lastDate]).sort(), [
+    ['c', null, '2026-12-01', '2026-12-02'],
+    ['d', 'id', '2026-12-02', '2026-12-03'],
+    ['f', null, '2026-12-01', '2026-12-01'],
+  ]);
+  assert.deepEqual(
+    members.get('DB')!.open.map((o) => o.key),
+    ['b'],
+  );
+  assert.deepEqual(
+    members.get('DB')!.completed.map((o) => o.key),
+    ['e'],
+  );
 });

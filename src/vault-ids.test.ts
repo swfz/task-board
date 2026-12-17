@@ -36,7 +36,8 @@ const makeVault = async (): Promise<{ dir: string; root: string }> => {
 /** 順番に 1 件ずつ読んで集めた ID（並列版と比べる基準） */
 const sequentialIds = async (root: string, dates: string[]): Promise<Set<string>> => {
   const out = new Set<string>();
-  for (const d of dates) for (const id of extractTaskIds(await readText(join(root, 'daily_note', `${d}.md`)))) out.add(id);
+  for (const d of dates)
+    for (const id of extractTaskIds(await readText(join(root, 'daily_note', `${d}.md`)))) out.add(id);
   return out;
 };
 

@@ -206,7 +206,13 @@ export class ContextStore {
     await writeFile(this.path(c.id), serialize(c));
   }
 
-  async create(task: string, body: string, log: WorkLogEntry[] = [], taskId?: string, sessions: ClaudeSession[] = []): Promise<TaskContext> {
+  async create(
+    task: string,
+    body: string,
+    log: WorkLogEntry[] = [],
+    taskId?: string,
+    sessions: ClaudeSession[] = [],
+  ): Promise<TaskContext> {
     const now = nowIso();
     const c: TaskContext = {
       id: newId(),

@@ -55,7 +55,8 @@ export interface EpicTimelineDeps {
 type Ctx = BoardState['contexts'][string];
 
 const logOf = (c: Ctx | null | undefined) => (c?.log ?? []).map((l) => ({ date: l.date, text: l.text }));
-const sessionsOf = (c: Ctx | null | undefined) => (c?.sessions ?? []).map((s) => ({ id: s.id, date: s.date, note: s.note }));
+const sessionsOf = (c: Ctx | null | undefined) =>
+  (c?.sessions ?? []).map((s) => ({ id: s.id, date: s.date, note: s.note }));
 
 export const epicTimeline = async (deps: EpicTimelineDeps, name: string): Promise<EpicTimeline> => {
   const { state } = deps;
@@ -66,7 +67,8 @@ export const epicTimeline = async (deps: EpicTimelineDeps, name: string): Promis
   // 表示中のノートに無いタスク（過去のノートの完了）は、照合で紐付いていないので ID を記録したコンテキストを読む（/api/task?id= と同じ）
   const ctxByTaskId = (taskId: string | null): Ctx | null =>
     taskId ? (ctxs.find((c) => c.taskId === taskId && c.status !== 'deleted') ?? null) : null;
-  const ctxOfRow = (row: TaskView | undefined): Ctx | null => (row?.contextId ? (state.contexts[row.contextId] ?? null) : null);
+  const ctxOfRow = (row: TaskView | undefined): Ctx | null =>
+    row?.contextId ? (state.contexts[row.contextId] ?? null) : null;
   // 表示中のノートの行（行番号で突き合わせ、ずれていれば ID → キーの順で探す）
   const rowOf = (t: { line?: number | null; taskId: string | null; key: string }): TaskView | undefined =>
     state.tasks.find((r) => t.line != null && r.line === t.line && r.key === t.key) ??

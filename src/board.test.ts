@@ -26,7 +26,10 @@ test('Board: 最新デイリーの Todo を出し、照合と未紐付けを判�
     assert.deepEqual(first.contextId, 'aaaaaaaaaaa1');
     assert.deepEqual(first.links[0].path, 'work/tasks/資料作成.md');
     // 本文を変えたものは orphan、過去に完了していたものは done
-    assert.deepEqual(s.orphans.map((o) => o.id), ['aaaaaaaaaaa2']);
+    assert.deepEqual(
+      s.orphans.map((o) => o.id),
+      ['aaaaaaaaaaa2'],
+    );
     assert.deepEqual(s.orphans[0].candidates[0].body, '買い物リストを作る #home');
     assert.deepEqual((await store.get('aaaaaaaaaaa2'))?.status, 'orphan');
     assert.deepEqual((await store.get('aaaaaaaaaaa3'))?.status, 'done');
@@ -82,7 +85,10 @@ test('Board: タスクを動かしても本文は変わらないので、コン�
     assert.deepEqual(next.tasks.map((t) => t.key).slice(0, 2), [b.key, a.key]);
     assert.deepEqual(next.tasks[1].contextId, 'aaaaaaaaaaa1');
     assert.deepEqual(next.tasks[1].children, a.children);
-    assert.deepEqual(next.orphans.map((o) => o.id), ['aaaaaaaaaaa2']);
+    assert.deepEqual(
+      next.orphans.map((o) => o.id),
+      ['aaaaaaaaaaa2'],
+    );
   } finally {
     await removeDir(dir);
   }
@@ -98,12 +104,18 @@ test('Board: reorder で並べ替えても、コンテキストの紐付けは�
     const order = [...s.tasks.keys()].slice(1).concat(0);
     await board.vault.reorderTasks(s.note!.date, blocks, order);
     const next = await board.refresh();
-    assert.deepEqual(next.tasks.map((t) => t.key), order.map((i) => s.tasks[i].key));
+    assert.deepEqual(
+      next.tasks.map((t) => t.key),
+      order.map((i) => s.tasks[i].key),
+    );
     const last = next.tasks[next.tasks.length - 1];
     assert.deepEqual(last.contextId, 'aaaaaaaaaaa1');
     assert.deepEqual(last.children, s.tasks[0].children);
     assert.deepEqual(next.tasks.filter((t) => t.contextId).length, s.tasks.filter((t) => t.contextId).length);
-    assert.deepEqual(next.orphans.map((o) => o.id), ['aaaaaaaaaaa2']);
+    assert.deepEqual(
+      next.orphans.map((o) => o.id),
+      ['aaaaaaaaaaa2'],
+    );
   } finally {
     await removeDir(dir);
   }
@@ -117,7 +129,10 @@ test('Board: 作業ログは状態の contexts に載り、追加すると versi
     await store.addLog('aaaaaaaaaaa1', newLogEntry('2026-11-29', 'ログ'));
     const next = await board.refresh();
     assert.deepEqual(next.version, s.version + 1);
-    assert.deepEqual(next.contexts.aaaaaaaaaaa1.log.map((e) => e.text), ['ログ']);
+    assert.deepEqual(
+      next.contexts.aaaaaaaaaaa1.log.map((e) => e.text),
+      ['ログ'],
+    );
   } finally {
     await removeDir(dir);
   }
@@ -152,7 +167,10 @@ test('Board: ID で紐付け、本文が変わったコンテキストの task �
     assert.equal((await store.get('bbbbbbbbbbb2'))?.taskId, undefined);
     assert.equal(s.contexts.bbbbbbbbbbb4.taskId, 'b8n3wy');
     // 本文の表示には [id:: ] を出さない
-    assert.equal(s.tasks.some((t) => t.body.includes('[id::')), false);
+    assert.equal(
+      s.tasks.some((t) => t.body.includes('[id::')),
+      false,
+    );
     assert.equal(s.missingIds, 3);
     assert.deepEqual(s.orphans, []);
   } finally {
@@ -166,10 +184,13 @@ test('Board: 同じ ID が 2 行あれば先頭の行だけに付け、警告用
     const s = await board.refresh();
     assert.deepEqual(s.duplicateIds, ['dupq23']);
     const dup = s.tasks.filter((t) => t.taskId === 'dupq23');
-    assert.deepEqual(dup.map((t) => [t.key, t.duplicateId, t.contextId]), [
-      ['重複したタスク', true, 'bbbbbbbbbbb3'],
-      ['重複したタスク（手でコピー）', true, null],
-    ]);
+    assert.deepEqual(
+      dup.map((t) => [t.key, t.duplicateId, t.contextId]),
+      [
+        ['重複したタスク', true, 'bbbbbbbbbbb3'],
+        ['重複したタスク（手でコピー）', true, null],
+      ],
+    );
     assert.equal(s.tasks.filter((t) => t.duplicateId).length, 2);
   } finally {
     await removeDir(dir);
@@ -195,7 +216,13 @@ test('Board: Obsidian 側で ID 付きの行の本文を書き換えても、コ
   try {
     await board.refresh();
     const path = `${vault}/daily_note/2026-11-29.md`;
-    await writeText(path, (await readText(path)).replace('- [/] 請求書の内容を確認する [id:: k7m2qx]', '- [x] 請求書を確認して返信する [id:: k7m2qx]'));
+    await writeText(
+      path,
+      (await readText(path)).replace(
+        '- [/] 請求書の内容を確認する [id:: k7m2qx]',
+        '- [x] 請求書を確認して返信する [id:: k7m2qx]',
+      ),
+    );
     const s = await board.refresh();
     const t = s.tasks.find((x) => x.taskId === 'k7m2qx')!;
     assert.equal(t.key, '請求書を確認して返信する');
@@ -215,9 +242,20 @@ test('Board: 完了の推移は、期間の前の 14 日にノートが少なけ
     await mkdir(`${vault}/daily_note`, { recursive: true });
     const note = (lines: string[]) => `# note\n\n## Todo\n${lines.join('\n')}\n`;
     // 期間（7 日: 12-05〜12-11）の 21 日前に最後のノートがあり、その後は長い休み（14 日の遡りには入らない）
-    await writeText(`${vault}/daily_note/2026-11-14.md`, note(['- [ ] 前からある', '- [ ] 前からある 2 [id:: k7m2qx]', '- [x] 済み']));
-    await writeText(`${vault}/daily_note/2026-12-07.md`, note(['- [ ] 前からある', '- [ ] 前からある 2 [id:: k7m2qx]', '- [ ] 新しい']));
-    const board = new Board(new Vault(vault, `${dir}/backup`), new ContextStore(`${dir}/contexts`), 'v', () => '2026-12-11');
+    await writeText(
+      `${vault}/daily_note/2026-11-14.md`,
+      note(['- [ ] 前からある', '- [ ] 前からある 2 [id:: k7m2qx]', '- [x] 済み']),
+    );
+    await writeText(
+      `${vault}/daily_note/2026-12-07.md`,
+      note(['- [ ] 前からある', '- [ ] 前からある 2 [id:: k7m2qx]', '- [ ] 新しい']),
+    );
+    const board = new Board(
+      new Vault(vault, `${dir}/backup`),
+      new ContextStore(`${dir}/contexts`),
+      'v',
+      () => '2026-12-11',
+    );
     const s = await board.doneHistory(7);
     assert.deepEqual(
       s.days.map((d) => [d.date, d.added, d.open]),

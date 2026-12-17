@@ -462,7 +462,11 @@ export const applyImport = async (store: ContextStore, plan: ImportPlan, backupR
 // ---------------------------------------------------------------------------
 // 出力
 
-const KIND_LABEL: Record<ItemResult['kind'], string> = { action: 'アクションアイテム', update: '更新候補', excluded: '除外' };
+const KIND_LABEL: Record<ItemResult['kind'], string> = {
+  action: 'アクションアイテム',
+  update: '更新候補',
+  excluded: '除外',
+};
 const MATCH_LABEL: Record<MatchKind, string> = {
   exact: '完全一致',
   similar: '類似一致',
@@ -480,15 +484,20 @@ export const formatImport = (plan: ImportPlan, result: ImportResult | null): str
   out.push(`読んだファイル: ${plan.files} 件`);
   const kinds: ItemResult['kind'][] = ['action', 'update', 'excluded'];
   // 更新候補は 1 行に既存 Todo が複数あると、その数だけ照合する
-  const itemCount = (k: ItemResult['kind']) => new Set(plan.items.filter((i) => i.kind === k).map((i) => `${i.file}#${i.no}`)).size;
+  const itemCount = (k: ItemResult['kind']) =>
+    new Set(plan.items.filter((i) => i.kind === k).map((i) => `${i.file}#${i.no}`)).size;
   out.push(`項目: ${kinds.map((k) => `${KIND_LABEL[k]} ${itemCount(k)} 件`).join(' / ')}`);
   out.push(`  うちコードブロックの外から読んだアクションアイテム: ${plan.outsideCodeItems} 件`);
   out.push('照合（照合した本文の数）:');
   for (const k of kinds) {
     const items = plan.items.filter((i) => i.kind === k);
-    out.push(`  ${KIND_LABEL[k]}: ${MATCH_ORDER.map((m) => `${MATCH_LABEL[m]} ${items.filter((i) => i.match.kind === m).length}`).join(' / ')}`);
+    out.push(
+      `  ${KIND_LABEL[k]}: ${MATCH_ORDER.map((m) => `${MATCH_LABEL[m]} ${items.filter((i) => i.match.kind === m).length}`).join(' / ')}`,
+    );
   }
-  out.push(`  合計: ${MATCH_ORDER.map((m) => `${MATCH_LABEL[m]} ${plan.items.filter((i) => i.match.kind === m).length}`).join(' / ')}`);
+  out.push(
+    `  合計: ${MATCH_ORDER.map((m) => `${MATCH_LABEL[m]} ${plan.items.filter((i) => i.match.kind === m).length}`).join(' / ')}`,
+  );
   const changes = result ? result.written : plan.changes;
   const verb = dryRun ? '予定' : '済み';
   out.push(`作るコンテキスト: ${changes.filter((c) => c.created).length} 件（${verb}）`);
@@ -496,7 +505,8 @@ export const formatImport = (plan: ImportPlan, result: ImportResult | null): str
   out.push(`追記する節: ${changes.reduce((n, c) => n + c.sections, 0)} 件（${verb}）`);
   out.push(`足す作業ログ: ${changes.reduce((n, c) => n + c.logs, 0)} 件（${verb}）`);
   out.push(`取り込み済みで飛ばした: 節 ${plan.skippedSections} 件 / 作業ログ ${plan.skippedLogs} 件`);
-  if (plan.unreadableLogs > 0) out.push(`log が読めないコンテキストのため足さなかった作業ログ: ${plan.unreadableLogs} 件`);
+  if (plan.unreadableLogs > 0)
+    out.push(`log が読めないコンテキストのため足さなかった作業ログ: ${plan.unreadableLogs} 件`);
   if (result) {
     out.push(`変更されていたため飛ばしたコンテキスト: ${result.changedSkipped.length} 件`);
     for (const id of result.changedSkipped) out.push(`  ${id}`);
@@ -535,7 +545,9 @@ export interface RunOptions {
 }
 
 /** 計画 → （dry-run でなければ）適用 → 出力行。CLI とテストの共通部分 */
-export const runImport = async (o: RunOptions): Promise<{ plan: ImportPlan; result: ImportResult | null; lines: string[] }> => {
+export const runImport = async (
+  o: RunOptions,
+): Promise<{ plan: ImportPlan; result: ImportResult | null; lines: string[] }> => {
   const plan = await planImport(o.vault, o.store, o.retroDir, { today: o.today, from: o.from });
   const result = o.dryRun ? null : await applyImport(o.store, plan, o.backupRoot);
   const lines = [...formatImport(plan, result), ...(o.showUnmatched ? ['', ...formatUnmatched(plan)] : [])];

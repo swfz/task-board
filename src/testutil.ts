@@ -30,7 +30,12 @@ export const makeIdFixture = async (): Promise<{ dir: string; vault: string; con
 };
 
 /** 過去のノートへの遡り付与（--backfill）の確認用フィクスチャ（fixtures/backfill/）の複製。コンテキストは空 */
-export const makeBackfillFixture = async (): Promise<{ dir: string; vault: string; contexts: string; backup: string }> => {
+export const makeBackfillFixture = async (): Promise<{
+  dir: string;
+  vault: string;
+  contexts: string;
+  backup: string;
+}> => {
   const dir = await tempDir();
   const src = fileURLToPath(new URL('../fixtures/backfill/', import.meta.url));
   await cp(join(src, 'vault'), join(dir, 'vault'), { recursive: true });

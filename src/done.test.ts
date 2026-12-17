@@ -31,14 +31,31 @@ test('doneSummary: 合計・1 日あたり・完了した日・一番多い日�
     { date: '2026-12-02', count: 3 },
     { date: '2026-12-03', count: 2 },
   ]);
-  assert.deepEqual(s, { total: 8, added: 0, perDay: 2, activeDays: 3, days: 4, best: { date: '2026-12-02', count: 3 } });
+  assert.deepEqual(s, {
+    total: 8,
+    added: 0,
+    perDay: 2,
+    activeDays: 3,
+    days: 4,
+    best: { date: '2026-12-02', count: 3 },
+  });
   assert.deepEqual(doneSummary([]), { total: 0, added: 0, perDay: 0, activeDays: 0, days: 0, best: null });
-  assert.equal(doneSummary([{ date: '2026-12-01', count: 1, added: 4, open: 3 }, { date: '2026-12-02', count: 0, added: 2, open: 5 }]).added, 6);
+  assert.equal(
+    doneSummary([
+      { date: '2026-12-01', count: 1, added: 4, open: 3 },
+      { date: '2026-12-02', count: 0, added: 2, open: 5 },
+    ]).added,
+    6,
+  );
 });
 
 test('weeklyAverages: 7 日そろった週だけで完了・追加の週平均を出す', () => {
   const w = (days: number, count: number, added: number) => ({ start: '', end: '', days, count, added, open: null });
-  assert.deepEqual(weeklyAverages([w(3, 9, 9), w(7, 10, 14), w(7, 12, 16), w(2, 1, 1)]), { done: 11, added: 15, weeks: 2 });
+  assert.deepEqual(weeklyAverages([w(3, 9, 9), w(7, 10, 14), w(7, 12, 16), w(2, 1, 1)]), {
+    done: 11,
+    added: 15,
+    weeks: 2,
+  });
   assert.deepEqual(weeklyAverages([w(3, 9, 9)]), { done: 0, added: 0, weeks: 0 });
   assert.deepEqual(weeklyAverages(null), { done: 0, added: 0, weeks: 0 });
 });
