@@ -38,7 +38,8 @@ import {
   openCount,
   toggleDueFilter,
 } from './due.js';
-import { doneSummary, openTrend, weeklyAverages, weeklyTotals } from './done.js';
+import { doneSummary, lineSegments, linePoints, openTrend, weeklyAverages, weeklyTotals } from './done.js';
+import { clampListWidth, GUTTER, listBounds, MAIN_PAD } from './layout.js';
 import {
   appendLink,
   collectLinks,
@@ -51,6 +52,7 @@ import {
 } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
 import { buildTimeline } from './epic-timeline.js';
+import { EVENT_TITLE, eventText, mergeState, mergeTimeline, sameJson, wikiText } from './state.js';
 import { LINK_ICONS } from './link-icons.js';
 
 const POLL_MS = 2000;
@@ -103,11 +105,6 @@ const saveEpicSide = (open) => {
 
 // 一覧の幅（2 カラムのときだけ）。null は既定（一覧 1fr : 詳細 1.1fr）。localStorage が使えなくても既定で動く
 const LIST_W_KEY = 'taskBoard.listWidth';
-const LIST_MIN = 360;
-const DETAIL_MIN = 360;
-/** 一覧と詳細ペインの間の列（仕切りを置く）の幅と、.main の左右の padding */
-const GUTTER = 16;
-const MAIN_PAD = 16;
 const loadListWidth = () => {
   try {
     const v = Number(localStorage.getItem(LIST_W_KEY));
@@ -222,9 +219,6 @@ const api = {
     return data;
   },
 };
-
-// Obsidian の [[target|alias]] を表示用の文字列にする
-const wikiText = (s) => s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) => a ?? t.split('/').pop());
 
 // Tags are shown as chips, so drop them from the one-line body (same pattern as src/todo.ts TAG_RE)
 const stripTags = (s) =>
@@ -439,31 +433,6 @@ const renderMarkdown = (src) =>
 
 /** 1 行のテキスト（サブ項目・作業ログ）の中の Markdown リンクと URL を押せるようにする */
 const renderInline = (src) => DOMPurify.sanitize(marked.parseInline(wikiToCode(src), { gfm: true }));
-
-const sameJson = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-
-/** 内容が同じものは前の参照を使い回す */
-const mergeState = (prev, next) => {
-  if (!prev) return next;
-  const oldTasks = new Map(prev.tasks.map((t) => [t.id, t]));
-  const tasks = next.tasks.map((t) => {
-    const o = oldTasks.get(t.id);
-    return o && sameJson(o, t) ? o : t;
-  });
-  const contexts = {};
-  for (const [id, c] of Object.entries(next.contexts)) {
-    contexts[id] = prev.contexts[id] && sameJson(prev.contexts[id], c) ? prev.contexts[id] : c;
-  }
-  const orphans = sameJson(prev.orphans, next.orphans) ? prev.orphans : next.orphans;
-  const duplicateIds = sameJson(prev.duplicateIds, next.duplicateIds) ? prev.duplicateIds : next.duplicateIds;
-  const done = sameJson(prev.done, next.done) ? prev.done : next.done;
-  const oldEpics = new Map((prev.epicContexts ?? []).map((c) => [c.id, c]));
-  const epicContexts = (next.epicContexts ?? []).map((c) => {
-    const o = oldEpics.get(c.id);
-    return o && sameJson(o, c) ? o : c;
-  });
-  return { ...next, tasks, contexts, orphans, duplicateIds, done, epicContexts };
-};
 
 /** props が浅く同じなら再描画しない（preact/compat の memo の代わり） */
 class Pure extends Component {
@@ -860,29 +829,6 @@ const HISTORY_RANGES = [
 ];
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
 const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '±0');
-
-/** 下の段（未完了の折れ線）の点と線の位置。x は列の中央（%）、y は縦軸の範囲の中の高さ（%）。値の無い週は null */
-const linePoints = (weeks, trend) =>
-  weeks.map((w, i) =>
-    w.open === null || !trend
-      ? null
-      : { x: ((i + 0.5) / weeks.length) * 100, y: ((w.open - trend.lo) / (trend.hi - trend.lo)) * 100, w },
-  );
-
-/** 値の無い週で線を切る（SVG の座標は viewBox 0 0 100 100。縦は上が 0） */
-const lineSegments = (points) => {
-  const out = [];
-  let cur = [];
-  for (const p of points) {
-    if (p) cur.push(`${p.x.toFixed(2)},${(100 - p.y).toFixed(2)}`);
-    else if (cur.length) {
-      out.push(cur.join(' '));
-      cur = [];
-    }
-  }
-  if (cur.length) out.push(cur.join(' '));
-  return out;
-};
 
 /**
  * 完了の長期の推移。一覧の上の棒グラフを押すと件数の行の下に開く。
@@ -1581,35 +1527,6 @@ const ContextEditor = ({
 
 // ---- 作業の時系列 ----
 
-const STATUS_LABEL = { ' ': '未着手', '/': '進行中', x: '完了', X: '完了', '-': '取り消し' };
-const statusLabel = (c) => STATUS_LABEL[c] ?? `[${c}]`;
-
-const eventText = (e) => {
-  switch (e.type) {
-    case 'added':
-      return `Todo に追加（${statusLabel(e.status)}${e.due ? `、期限 ${e.due}` : ''}）`;
-    case 'due_changed':
-      return e.from === null
-        ? `期限を設定: ${e.to}`
-        : e.to === null
-          ? `期限を削除（${e.from}）`
-          : `期限を変更: ${e.from} → ${e.to}`;
-    case 'status_changed':
-      return `状態: ${statusLabel(e.from)} → ${statusLabel(e.to)}`;
-    case 'children_changed':
-      return [...e.added.map((c) => `＋ ${wikiText(c)}`), ...e.removed.map((c) => `－ ${wikiText(c)}`)].join('\n');
-    default:
-      return e.type;
-  }
-};
-
-const EVENT_TITLE = {
-  added: '追加',
-  due_changed: '期限',
-  status_changed: '状態',
-  children_changed: 'サブ項目',
-};
-
 /**
  * 選んだタスクの履歴を取る。取り直すのは本文・行の内容・表示中のノートが変わったときだけ（ポーリングの tick では取らない）。
  * 結果が前と同じ JSON なら state は前の参照のまま。取り直している間は前の結果を出したままにする
@@ -1678,18 +1595,6 @@ const LogForm = ({ today, onAdd }) => {
     />
     <button type="submit" disabled=${sending || !text.trim() || !date}>記録</button>
   </form>`;
-};
-
-/** 自動イベントと作業ログを 1 本にまとめる（新しい順）。同じ日の中では作業ログを先に出す */
-const mergeTimeline = (history, log) => {
-  // Only show known event types (e.g. drop `gap` from an older server process)
-  const auto = (history?.events ?? [])
-    .filter((e) => e.type in EVENT_TITLE)
-    .map((e, i) => ({ kind: 'auto', date: e.date, order: i, event: e }));
-  const manual = (log ?? []).map((l, i) => ({ kind: 'log', date: l.date, order: i, entry: l }));
-  return [...auto, ...manual].sort(
-    (a, b) => b.date.localeCompare(a.date) || (a.kind === b.kind ? b.order - a.order : a.kind === 'log' ? -1 : 1),
-  );
 };
 
 const Timeline = ({ history, error, log, onRemove }) => {
@@ -2922,16 +2827,6 @@ const IdBar = ({ missing, duplicateIds, disabled, onAssign, pickCount, onClearPi
     </span>
   </div>`;
 };
-
-/**
- * 一覧の幅。mainW は .main の clientWidth（padding 込み）。ウィンドウを狭めて最大を超えたら、表示では最大に収める
- * （保存した値はそのまま。広げ直せば戻る）
- */
-const listBounds = (mainW) => {
-  const inner = Math.max(0, mainW - MAIN_PAD * 2 - GUTTER);
-  return { min: LIST_MIN, max: Math.max(LIST_MIN, inner - DETAIL_MIN), def: Math.max(LIST_MIN, inner / 2.1) };
-};
-const clampListWidth = (w, b) => Math.round(Math.min(Math.max(w, b.min), b.max));
 
 /** この幅未満の列では、エピック一覧を一覧の上に重ねて開く（CSS の @container epic-col (max-width: 599px) と同じ） */
 const EPIC_OVERLAY_W = 600;

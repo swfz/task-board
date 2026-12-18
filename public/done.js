@@ -73,3 +73,26 @@ export const openTrend = (weeks) => {
   if (hi <= lo) hi = lo + 10;
   return { lo, hi, first: vals[0], last: vals.at(-1) };
 };
+
+/** 下の段（未完了の折れ線）の点と線の位置。x は列の中央（%）、y は縦軸の範囲の中の高さ（%）。値の無い週は null */
+export const linePoints = (weeks, trend) =>
+  weeks.map((w, i) =>
+    w.open === null || !trend
+      ? null
+      : { x: ((i + 0.5) / weeks.length) * 100, y: ((w.open - trend.lo) / (trend.hi - trend.lo)) * 100, w },
+  );
+
+/** 値の無い週で線を切る（SVG の座標は viewBox 0 0 100 100。縦は上が 0） */
+export const lineSegments = (points) => {
+  const out = [];
+  let cur = [];
+  for (const p of points) {
+    if (p) cur.push(`${p.x.toFixed(2)},${(100 - p.y).toFixed(2)}`);
+    else if (cur.length) {
+      out.push(cur.join(' '));
+      cur = [];
+    }
+  }
+  if (cur.length) out.push(cur.join(' '));
+  return out;
+};

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { after, before, test } from 'node:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeFixture, readText, removeDir } from './testutil.ts';
@@ -74,6 +74,22 @@ test('server: API 定義の paths とルーティング（server.ts）が一致�
     Object.entries(spec.paths).flatMap(([p, ops]) => Object.keys(ops).map((m) => `${m} ${p}`)),
   );
   assert.deepEqual([...documented].sort(), [...routes].sort());
+});
+
+test('server: ページが読むファイル（index.html の参照と public/*.js の相対 import）はすべて配信される', async () => {
+  const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
+  const html = await readText(join(publicDir, 'index.html'));
+  const paths = new Set([...html.matchAll(/(?:href|src)="(\/[^"]+)"/g)].map((m) => m[1]));
+  for (const name of (await readdir(publicDir)).filter((n) => n.endsWith('.js'))) {
+    const js = await readText(join(publicDir, name));
+    for (const m of js.matchAll(/from '\.\/([^']+)'/g)) paths.add(`/${m[1]}`);
+  }
+  assert.ok(paths.has('/app.js'));
+  for (const p of paths) {
+    const res = await fetch(`${BASE}${p}`);
+    await res.arrayBuffer();
+    assert.equal(res.status, 200, p);
+  }
 });
 
 test('server: /api/context/append は Origin を確かめ、結果だけを返す', async () => {

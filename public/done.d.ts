@@ -31,3 +31,13 @@ export declare const weeklyAverages: (weeks: DoneWeek[] | null | undefined) => {
 export declare const openTrend: (
   weeks: DoneWeek[] | null | undefined,
 ) => { lo: number; hi: number; first: number; last: number } | null;
+export interface LinePoint {
+  x: number;
+  y: number;
+  w: DoneWeek;
+}
+export declare const linePoints: (
+  weeks: DoneWeek[],
+  trend: { lo: number; hi: number } | null | undefined,
+) => (LinePoint | null)[];
+export declare const lineSegments: (points: ({ x: number; y: number } | null)[]) => string[];
