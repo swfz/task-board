@@ -231,9 +231,10 @@ export const setDueLine = (line: string, due: string | null, newId?: string): st
     const im = line.match(/[ \t]*\[id::[^\]]*\]/);
     const bm = line.match(BLOCK_ID_RE);
     const at = im?.index ?? bm?.index;
-    out = at !== undefined
-      ? `${line.slice(0, at)} [due:: ${due}]${line.slice(at)}`
-      : `${line.replace(/[ \t]+$/, '')} [due:: ${due}]`;
+    out =
+      at !== undefined
+        ? `${line.slice(0, at)} [due:: ${due}]${line.slice(at)}`
+        : `${line.replace(/[ \t]+$/, '')} [due:: ${due}]`;
   }
   return newId ? withTaskId(out, newId) : out;
 };
@@ -272,9 +273,10 @@ export const setEpicLine = (line: string, epic: string | null, newId?: string): 
     const m = line.match(CHECKBOX_RE)!;
     const rest = line.slice(m[0].length);
     const at = metaStart(rest);
-    out = at !== null
-      ? `${m[0]}${rest.slice(0, at)} [epic:: ${name}]${rest.slice(at)}`
-      : `${line.replace(/[ \t]+$/, '')} [epic:: ${name}]`;
+    out =
+      at !== null
+        ? `${m[0]}${rest.slice(0, at)} [epic:: ${name}]${rest.slice(at)}`
+        : `${line.replace(/[ \t]+$/, '')} [epic:: ${name}]`;
   }
   if (out === line) return line;
   if (!parseTask(out).body) throw new InvalidInputError('本文の無い行にはエピックを付けられません');

@@ -16,7 +16,10 @@ test('mapLimit: 結果を入力の順で返し、同時に動く数が limit を
     active--;
     return n * 2;
   });
-  assert.deepEqual(out, items.map((n) => n * 2));
+  assert.deepEqual(
+    out,
+    items.map((n) => n * 2),
+  );
   assert.equal(peak, 4);
 });
 
@@ -29,14 +32,18 @@ test('mapLimit: 失敗したら新しい要素を投入せず、実行中のも�
   const started: number[] = [];
   let active = 0;
   await assert.rejects(
-    mapLimit(Array.from({ length: 20 }, (_, i) => i), 3, async (n) => {
-      started.push(n);
-      active++;
-      await tick(n === 1 ? 1 : 5);
-      active--;
-      if (n === 1) throw new Error('boom');
-      return n;
-    }),
+    mapLimit(
+      Array.from({ length: 20 }, (_, i) => i),
+      3,
+      async (n) => {
+        started.push(n);
+        active++;
+        await tick(n === 1 ? 1 : 5);
+        active--;
+        if (n === 1) throw new Error('boom');
+        return n;
+      },
+    ),
     /boom/,
   );
   assert.equal(active, 0);
@@ -44,6 +51,12 @@ test('mapLimit: 失敗したら新しい要素を投入せず、実行中のも�
 });
 
 test('mapLimit: limit が 1 未満・整数以外なら RangeError', async () => {
-  await assert.rejects(mapLimit([1], 0, async (n) => n), RangeError);
-  await assert.rejects(mapLimit([1], 1.5, async (n) => n), RangeError);
+  await assert.rejects(
+    mapLimit([1], 0, async (n) => n),
+    RangeError,
+  );
+  await assert.rejects(
+    mapLimit([1], 1.5, async (n) => n),
+    RangeError,
+  );
 });

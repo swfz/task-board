@@ -57,7 +57,8 @@ const post = async (path: string, body: unknown, headers: Record<string, string>
   return { status: res.status, json: (await res.json()) as Record<string, any> };
 };
 
-const state = async (): Promise<Record<string, any>> => (await fetch(`${BASE}/api/state`)).json() as Promise<Record<string, any>>;
+const state = async (): Promise<Record<string, any>> =>
+  (await fetch(`${BASE}/api/state`)).json() as Promise<Record<string, any>>;
 
 test('server: API 定義の paths とルーティング（server.ts）が一致する', async () => {
   const res = await fetch(`${BASE}/api/openapi.json`);
@@ -69,7 +70,9 @@ test('server: API 定義の paths とルーティング（server.ts）が一致�
     ...[...src.matchAll(/url\.pathname === '(\/api\/[^']+)'/g)].map((m) => `get ${m[1]}`),
     ...[...src.matchAll(/case '(\/api\/[^']+)'/g)].map((m) => `post ${m[1]}`),
   ]);
-  const documented = new Set(Object.entries(spec.paths).flatMap(([p, ops]) => Object.keys(ops).map((m) => `${m} ${p}`)));
+  const documented = new Set(
+    Object.entries(spec.paths).flatMap(([p, ops]) => Object.keys(ops).map((m) => `${m} ${p}`)),
+  );
   assert.deepEqual([...documented].sort(), [...routes].sort());
 });
 
@@ -92,7 +95,12 @@ test('server: ページが読むファイル（index.html の参照と public/*.
 test('server: /api/context/append は Origin を確かめ、結果だけを返す', async () => {
   const s = await state();
   const row = s.tasks[0];
-  const req = { target: { date: s.note.date, line: row.line, original: row.raw }, title: '背景', body: '- a', date: '2026-12-03' };
+  const req = {
+    target: { date: s.note.date, line: row.line, original: row.raw },
+    title: '背景',
+    body: '- a',
+    date: '2026-12-03',
+  };
   assert.equal((await post('/api/context/append', req, {})).status, 403);
   assert.equal((await post('/api/context/append', { ...req, title: '' })).status, 400);
   const r = await post('/api/context/append', req);
@@ -107,7 +115,11 @@ test('server: /api/context/append は Origin を確かめ、結果だけを返�
 
 test('server: 全文置換の保存は expectedUpdated が今の updated と違えば 409（無ければ従来どおり）', async () => {
   const c = (await state()).contexts.aaaaaaaaaaa1;
-  const stale = await post('/api/context', { id: 'aaaaaaaaaaa1', body: '上書き', expectedUpdated: '2000-01-01T00:00:00.000Z' });
+  const stale = await post('/api/context', {
+    id: 'aaaaaaaaaaa1',
+    body: '上書き',
+    expectedUpdated: '2000-01-01T00:00:00.000Z',
+  });
   assert.equal(stale.status, 409);
   assert.equal((await state()).contexts.aaaaaaaaaaa1.body, c.body);
   assert.equal((await post('/api/context', { key: 'x', body: 'b', expectedUpdated: c.updated })).status, 400);
@@ -119,9 +131,19 @@ test('server: 全文置換の保存は expectedUpdated が今の updated と違�
 
   const e = await post('/api/epic/context', { name: '検証', body: '最初' });
   const epic = e.json.epicContexts.find((x: { name: string }) => x.name === '検証');
-  assert.equal((await post('/api/epic/context', { name: '検証', id: epic.id, body: '上書き', expectedUpdated: 'old' })).status, 409);
-  assert.equal((await post('/api/epic/context', { name: '検証', body: '上書き', expectedUpdated: epic.updated })).status, 400);
-  assert.equal((await post('/api/epic/context', { name: '検証', id: epic.id, body: '更新', expectedUpdated: epic.updated })).status, 200);
+  assert.equal(
+    (await post('/api/epic/context', { name: '検証', id: epic.id, body: '上書き', expectedUpdated: 'old' })).status,
+    409,
+  );
+  assert.equal(
+    (await post('/api/epic/context', { name: '検証', body: '上書き', expectedUpdated: epic.updated })).status,
+    400,
+  );
+  assert.equal(
+    (await post('/api/epic/context', { name: '検証', id: epic.id, body: '更新', expectedUpdated: epic.updated }))
+      .status,
+    200,
+  );
 });
 
 test('server: コンテキストの無いタスクとして key で保存しようとしても、その行の ID のコンテキストが既にあれば 409', async () => {
@@ -140,51 +162,102 @@ test('server: コンテキストの無いタスクとして key で保存しよ�
   const now = after.tasks.find((t: { taskId: string }) => t.taskId === r.json.result.taskId);
   const saved = after.contexts[r.json.result.contextId].body;
   // 画面は読んだ時点の「コンテキスト無し」のまま key で保存する（行は ID 付きの今の行）
-  const conflict = await post('/api/context', { key: now.key, body: '画面で書いた本文', task: { date: after.note.date, line: now.line, original: now.raw } });
+  const conflict = await post('/api/context', {
+    key: now.key,
+    body: '画面で書いた本文',
+    task: { date: after.note.date, line: now.line, original: now.raw },
+  });
   assert.equal(conflict.status, 409);
   const again = await state();
   assert.equal(again.contexts[r.json.result.contextId].body, saved);
   assert.equal(Object.keys(again.contexts).length, Object.keys(after.contexts).length);
   // ID の無い行・コンテキストの無い行の key での保存は従来どおり
   const other = after.tasks.find((t: { body: string }) => t.body.startsWith('本を読む'));
-  const ok = await post('/api/context', { key: other.key, body: '本文', task: { date: after.note.date, line: other.line, original: other.raw } });
+  const ok = await post('/api/context', {
+    key: other.key,
+    body: '本文',
+    task: { date: after.note.date, line: other.line, original: other.raw },
+  });
   assert.equal(ok.status, 200);
 });
 
 test('server: /api/context/session は cwd をトランスクリプトから補い、同じ ID は 1 件。読めない sessions は 422', async () => {
   const sid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   await mkdir(join(dir, 'claude-projects', '-home-u-repo'), { recursive: true });
-  await writeFile(join(dir, 'claude-projects', '-home-u-repo', `${sid}.jsonl`), `${JSON.stringify({ type: 'user', cwd: '/home/u/repo' })}\n`);
+  await writeFile(
+    join(dir, 'claude-projects', '-home-u-repo', `${sid}.jsonl`),
+    `${JSON.stringify({ type: 'user', cwd: '/home/u/repo' })}\n`,
+  );
   const s = await state();
   const row = s.tasks.find((t: { body: string }) => t.body.startsWith('本を読む'));
   const target = { date: s.note.date, line: row.line, original: row.raw };
   assert.equal((await post('/api/context/session', { target, sessionId: '../../x', date: '2026-12-04' })).status, 400);
-  const r = await post('/api/context/session', { target, sessionId: sid.toUpperCase(), note: 'メモ', date: '2026-12-04' });
+  const r = await post('/api/context/session', {
+    target,
+    sessionId: sid.toUpperCase(),
+    note: 'メモ',
+    date: '2026-12-04',
+  });
   assert.equal(r.status, 200);
   assert.equal(r.json.result.changed, true);
   const ctx = r.json.contexts[r.json.result.contextId];
-  assert.deepEqual(ctx.sessions.map((x: Record<string, string>) => [x.id, x.cwd, x.note]), [[sid, '/home/u/repo', 'メモ']]);
+  assert.deepEqual(
+    ctx.sessions.map((x: Record<string, string>) => [x.id, x.cwd, x.note]),
+    [[sid, '/home/u/repo', 'メモ']],
+  );
   const after = await state();
   const now = after.tasks.find((t: { contextId: string }) => t.contextId === r.json.result.contextId);
-  const again = await post('/api/context/session', { target: { taskId: now.taskId }, sessionId: sid, date: '2026-12-05' });
+  const again = await post('/api/context/session', {
+    target: { taskId: now.taskId },
+    sessionId: sid,
+    date: '2026-12-05',
+  });
   assert.equal(again.json.result.changed, false);
   assert.equal(again.json.contexts[r.json.result.contextId].sessions.length, 1);
   // append の session（cwd 省略）でも補う
   const other = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-  await writeFile(join(dir, 'claude-projects', '-home-u-repo', `${other}.jsonl`), `${JSON.stringify({ cwd: '/home/u/repo2' })}\n`);
-  const ap = await post('/api/context/append', { target: { taskId: now.taskId }, title: 'T', body: 'b', date: '2026-12-04', session: { id: other } });
+  await writeFile(
+    join(dir, 'claude-projects', '-home-u-repo', `${other}.jsonl`),
+    `${JSON.stringify({ cwd: '/home/u/repo2' })}\n`,
+  );
+  const ap = await post('/api/context/append', {
+    target: { taskId: now.taskId },
+    title: 'T',
+    body: 'b',
+    date: '2026-12-04',
+    session: { id: other },
+  });
   assert.equal(ap.json.result.sessionId, other);
-  assert.deepEqual((await state()).contexts[r.json.result.contextId].sessions.map((x: Record<string, string>) => x.cwd), ['/home/u/repo', '/home/u/repo2']);
+  assert.deepEqual(
+    (await state()).contexts[r.json.result.contextId].sessions.map((x: Record<string, string>) => x.cwd),
+    ['/home/u/repo', '/home/u/repo2'],
+  );
   // 削除
-  assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: other })).status, 200);
-  assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: other })).status, 404);
-  assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: sid, kind: 'x' })).status, 400);
+  assert.equal(
+    (await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: other })).status,
+    200,
+  );
+  assert.equal(
+    (await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: other })).status,
+    404,
+  );
+  assert.equal(
+    (await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: sid, kind: 'x' })).status,
+    400,
+  );
   // 読めない sessions
   const path = join(dir, 'contexts', `${r.json.result.contextId}.md`);
   await writeFile(path, (await readText(path)).replace(/^sessions: .*$/m, 'sessions: 壊れた'));
   assert.equal((await state()).contexts[r.json.result.contextId].sessionsBroken, true);
-  assert.equal((await post('/api/context/session', { target: { taskId: now.taskId }, sessionId: other, date: '2026-12-04' })).status, 422);
-  assert.equal((await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: sid })).status, 422);
+  assert.equal(
+    (await post('/api/context/session', { target: { taskId: now.taskId }, sessionId: other, date: '2026-12-04' }))
+      .status,
+    422,
+  );
+  assert.equal(
+    (await post('/api/context/session/delete', { id: r.json.result.contextId, sessionId: sid })).status,
+    422,
+  );
   assert.match(await readText(path), /^sessions: 壊れた$/m);
 });
 
@@ -195,7 +268,12 @@ test('server: /api/task は ID の形を確かめ、見つからなければ 404
   // ID の付いた行を作って引く
   const s = await state();
   const row = s.tasks.find((t: { body: string }) => t.body.startsWith('週次レビュー'));
-  const r = await post('/api/context/append', { target: { date: s.note.date, line: row.line, original: row.raw }, title: '背景', body: '- 調べた https://example.com/w', date: '2026-12-04' });
+  const r = await post('/api/context/append', {
+    target: { date: s.note.date, line: row.line, original: row.raw },
+    title: '背景',
+    body: '- 調べた https://example.com/w',
+    date: '2026-12-04',
+  });
   const res = await fetch(`${BASE}/api/task?id=${r.json.result.taskId}`);
   assert.equal(res.status, 200);
   const d = (await res.json()) as Record<string, any>;
@@ -226,6 +304,8 @@ test('server: /api/epic/timeline はエピックの対象タスクを進み具�
   const now = (await state()).tasks.find((x: { epic: string | null }) => x.epic === '時系列');
   assert.equal(t.rowId, now.id);
   // 無いエピックは空
-  const none = (await (await fetch(`${BASE}/api/epic/timeline?name=${encodeURIComponent('無いエピック')}`)).json()) as Record<string, any>;
+  const none = (await (
+    await fetch(`${BASE}/api/epic/timeline?name=${encodeURIComponent('無いエピック')}`)
+  ).json()) as Record<string, any>;
   assert.deepEqual(none.tasks, []);
 });

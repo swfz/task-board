@@ -17,7 +17,8 @@ const setup = async () => {
   const vault = new Vault(f.vault, f.backup);
   const board = new Board(vault, store, 'obsidian-vault', () => '2026-11-30', epicStore);
   const history = new HistoryService(vault);
-  const detail = async (id: string) => taskDetail({ state: await board.refresh(), history, vault, store, epicStore }, id);
+  const detail = async (id: string) =>
+    taskDetail({ state: await board.refresh(), history, vault, store, epicStore }, id);
   return { ...f, vaultDir: f.vault, store, epicStore, board, detail };
 };
 
@@ -35,10 +36,17 @@ test('taskDetail: 表示中のノートのタスクを、コンテキスト・�
     const note = await readText(path);
     await writeText(
       path,
-      note.replace('- [/] 請求書の内容を確認する [id:: k7m2qx]', '- [/] 請求書の内容を確認する [[請求書]] #経理 [epic:: 月次] [due:: 2026-12-02] [id:: k7m2qx]')
+      note
+        .replace(
+          '- [/] 請求書の内容を確認する [id:: k7m2qx]',
+          '- [/] 請求書の内容を確認する [[請求書]] #経理 [epic:: 月次] [due:: 2026-12-02] [id:: k7m2qx]',
+        )
         .replace('    - 金額だけ見る', '    - 金額だけ見る [サブの名前](https://example.com/sub)'),
     );
-    await store.update('bbbbbbbbbbb1', { body: '- [見積](https://example.com/quote)\n', log: [{ id: 'abcdefgh', date: '2026-11-29', text: '確認した https://example.com/log', created: 'x' }] });
+    await store.update('bbbbbbbbbbb1', {
+      body: '- [見積](https://example.com/quote)\n',
+      log: [{ id: 'abcdefgh', date: '2026-11-29', text: '確認した https://example.com/log', created: 'x' }],
+    });
     const e = await epicStore.ensure('月次');
     await epicStore.update(e.id, { body: '月次の締め' });
 
@@ -51,11 +59,17 @@ test('taskDetail: 表示中のノートのタスクを、コンテキスト・�
     assert.equal(d.task.epic, '月次');
     assert.deepEqual(d.task.tags, ['経理']);
     assert.deepEqual(d.task.children, ['金額だけ見る [サブの名前](https://example.com/sub)']);
-    assert.deepEqual(d.task.links.map((l) => l.target), ['請求書']);
+    assert.deepEqual(
+      d.task.links.map((l) => l.target),
+      ['請求書'],
+    );
     assert.equal(d.context?.id, 'bbbbbbbbbbb1');
     assert.equal(d.context?.log.length, 1);
     assert.deepEqual(d.context?.sessions, []);
-    assert.deepEqual(d.epicContext && { name: d.epicContext.name, body: d.epicContext.body }, { name: '月次', body: '月次の締め' });
+    assert.deepEqual(d.epicContext && { name: d.epicContext.name, body: d.epicContext.body }, {
+      name: '月次',
+      body: '月次の締め',
+    });
     assert.deepEqual(
       d.refLinks.map((l) => [l.url, l.name, l.sources.join('・')]),
       [
@@ -76,9 +90,18 @@ test('taskDetail: 表示中のノートのタスクを、コンテキスト・�
 test('taskDetail: 表示中のノートに無い ID は過去のノートを遡り、found: past と最後に見つかった日付で返す', async () => {
   const { dir, vaultDir, detail } = await setup();
   try {
-    for (const [date, status] of [['2026-11-27', ' '], ['2026-11-28', 'x']] as const) {
+    for (const [date, status] of [
+      ['2026-11-27', ' '],
+      ['2026-11-28', 'x'],
+    ] as const) {
       const path = `${vaultDir}/daily_note/${date}.md`;
-      await writeText(path, (await readText(path)).replace('## Todo\n', `## Todo\n- [${status}] 終わったタスク [id:: pzst22]\n    - メモ\n`));
+      await writeText(
+        path,
+        (await readText(path)).replace(
+          '## Todo\n',
+          `## Todo\n- [${status}] 終わったタスク [id:: pzst22]\n    - メモ\n`,
+        ),
+      );
     }
     const d = await detail('pzst22');
     assert.equal(d.found, 'past');

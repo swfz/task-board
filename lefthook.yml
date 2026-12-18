@@ -1,0 +1,12 @@
+# インストール: GIT_CONFIG_GLOBAL=/dev/null pnpm exec lefthook install(README の「git hooks」参照)
+pre-commit:
+  parallel: true
+  commands:
+    prettier:
+      run: pnpm exec prettier --check --ignore-unknown {staged_files}
+    lint:
+      glob: '*.{ts,js}'
+      run: pnpm lint
+    typecheck:
+      glob: '*.{ts,js}'
+      run: pnpm typecheck

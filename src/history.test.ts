@@ -10,7 +10,8 @@ import { makeFixture, makeIdFixture, readText, removeDir, tempDir, writeText } f
 const TASK = '資料を作る（定例） [[work/tasks/資料作成]]';
 const snap = (status: string, due: string | null, children: string[] = []): Snapshot => ({ status, due, children });
 // 古い順に書いて、新しい順に直す
-const entries = (...xs: [string, Snapshot | null][]): ScanEntry[] => xs.map(([date, s]) => ({ date, snap: s })).reverse();
+const entries = (...xs: [string, Snapshot | null][]): ScanEntry[] =>
+  xs.map(([date, s]) => ({ date, snap: s })).reverse();
 
 test('buildEvents: 最初に現れた日・期限・サブ項目・状態の変化を古い順に出す', () => {
   const events = buildEvents(
@@ -45,9 +46,7 @@ test('buildEvents: 見つからないノートはイベントにせず飛ばす�
       ['2026-11-07', snap(' ', null, ['b', 'a'])],
     ),
   );
-  assert.deepEqual(events, [
-    { date: '2026-11-02', type: 'added', status: ' ', due: null },
-  ]);
+  assert.deepEqual(events, [{ date: '2026-11-02', type: 'added', status: ' ', due: null }]);
 });
 
 test('scan: 見つからないノートが 7 件続いたら止める。上限で止めたときだけ truncated', async () => {
@@ -149,7 +148,8 @@ test('HistoryService.addedDates: 行ごとに遡る get と同じ追加日・打
     const notes = `${dir}/vault/daily_note`;
     await mkdir(notes, { recursive: true });
     const day = (i: number) => new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10);
-    for (let i = 0; i < 20; i++) await writeText(`${notes}/${day(i)}.md`, `## Todo\n- [ ] 毎日のタスク\n${i >= 15 ? '- [ ] 最近のタスク\n' : ''}`);
+    for (let i = 0; i < 20; i++)
+      await writeText(`${notes}/${day(i)}.md`, `## Todo\n- [ ] 毎日のタスク\n${i >= 15 ? '- [ ] 最近のタスク\n' : ''}`);
     // 上限 12 件: 毎日のタスクは 12 件読んで打ち切り、最近のタスクは 5 件見つかった後 7 件続けて見つからず止まる
     const h = new HistoryService(new Vault(`${dir}/vault`, `${dir}/backup`), 7, 12);
     const tasks = [
@@ -271,7 +271,9 @@ test('scan: Todo が 1 件も無いノート（休日など）は、連続で見
   // d20 で見つかった後、Todo の無いノートが 9 件続き、その先の d10 でまた見つかる
   const dates = Array.from({ length: 21 }, (_, i) => `d${String(20 - i).padStart(2, '0')}`);
   const empty = new Set(['d19', 'd18', 'd17', 'd16', 'd15', 'd14', 'd13', 'd12', 'd11']);
-  const r = await scan(dates, async (d) => (empty.has(d) ? NO_TODO : d === 'd20' || d === 'd10' ? snap(' ', null) : null));
+  const r = await scan(dates, async (d) =>
+    empty.has(d) ? NO_TODO : d === 'd20' || d === 'd10' ? snap(' ', null) : null,
+  );
   const hits = r.entries.filter((e) => e.snap).map((e) => e.date);
   assert.deepEqual(hits, ['d20', 'd10']);
   // d10 の後は Todo のあるノートで 7 件続けて見つからず止まる
@@ -286,7 +288,8 @@ test('HistoryService.get: 起点の日付ごとにキャッシュを持ち、同
     const day = (i: number) => new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10);
     // 11-01〜11-03 に「完了したタスク」があり、11-03 で完了。その後 11-04〜11-15 は別のタスクだけ
     for (let i = 0; i < 15; i++) {
-      const done = i < 2 ? '- [ ] 完了したタスク [id:: dn0001]\n' : i === 2 ? '- [x] 完了したタスク [id:: dn0001]\n' : '';
+      const done =
+        i < 2 ? '- [ ] 完了したタスク [id:: dn0001]\n' : i === 2 ? '- [x] 完了したタスク [id:: dn0001]\n' : '';
       await writeText(`${notes}/${day(i)}.md`, `## Todo\n- [ ] 毎日のタスク\n${done}`);
     }
     const h = new HistoryService(new Vault(`${dir}/vault`, `${dir}/backup`));

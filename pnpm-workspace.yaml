@@ -1,0 +1,4 @@
+# lefthook の postinstall は lefthook install を走らせるが、グローバルの core.hooksPath があると
+# exit 1 で pnpm install ごと失敗する。hook は README の手順で手動で入れる
+allowBuilds:
+  lefthook: false

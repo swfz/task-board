@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { doneSummary, lineSegments, linePoints, openTrend, weekStart, weeklyAverages, weeklyTotals } from '../public/done.js';
+import {
+  doneSummary,
+  lineSegments,
+  linePoints,
+  openTrend,
+  weekStart,
+  weeklyAverages,
+  weeklyTotals,
+} from '../public/done.js';
 import type { DoneWeek } from '../public/done.js';
 
 test('weekStart: 月曜始まり（年またぎも）', () => {
@@ -32,14 +40,31 @@ test('doneSummary: 合計・1 日あたり・完了した日・一番多い日�
     { date: '2026-12-02', count: 3 },
     { date: '2026-12-03', count: 2 },
   ]);
-  assert.deepEqual(s, { total: 8, added: 0, perDay: 2, activeDays: 3, days: 4, best: { date: '2026-12-02', count: 3 } });
+  assert.deepEqual(s, {
+    total: 8,
+    added: 0,
+    perDay: 2,
+    activeDays: 3,
+    days: 4,
+    best: { date: '2026-12-02', count: 3 },
+  });
   assert.deepEqual(doneSummary([]), { total: 0, added: 0, perDay: 0, activeDays: 0, days: 0, best: null });
-  assert.equal(doneSummary([{ date: '2026-12-01', count: 1, added: 4, open: 3 }, { date: '2026-12-02', count: 0, added: 2, open: 5 }]).added, 6);
+  assert.equal(
+    doneSummary([
+      { date: '2026-12-01', count: 1, added: 4, open: 3 },
+      { date: '2026-12-02', count: 0, added: 2, open: 5 },
+    ]).added,
+    6,
+  );
 });
 
 test('weeklyAverages: 7 日そろった週だけで完了・追加の週平均を出す', () => {
   const w = (days: number, count: number, added: number) => ({ start: '', end: '', days, count, added, open: null });
-  assert.deepEqual(weeklyAverages([w(3, 9, 9), w(7, 10, 14), w(7, 12, 16), w(2, 1, 1)]), { done: 11, added: 15, weeks: 2 });
+  assert.deepEqual(weeklyAverages([w(3, 9, 9), w(7, 10, 14), w(7, 12, 16), w(2, 1, 1)]), {
+    done: 11,
+    added: 15,
+    weeks: 2,
+  });
   assert.deepEqual(weeklyAverages([w(3, 9, 9)]), { done: 0, added: 0, weeks: 0 });
   assert.deepEqual(weeklyAverages(null), { done: 0, added: 0, weeks: 0 });
 });
@@ -54,7 +79,14 @@ test('openTrend: 縦軸は最小〜最大を 10 単位で丸め、値のある�
   assert.equal(openTrend([]), null);
 });
 
-const week = (open: number | null): DoneWeek => ({ start: '2026-11-30', end: '2026-12-06', count: 0, added: 0, open, days: 7 });
+const week = (open: number | null): DoneWeek => ({
+  start: '2026-11-30',
+  end: '2026-12-06',
+  count: 0,
+  added: 0,
+  open,
+  days: 7,
+});
 
 test('linePoints: trend が null なら全て null', () => {
   assert.deepEqual(linePoints([week(10), week(20)], null), [null, null]);
@@ -72,10 +104,10 @@ test('linePoints: 値の無い週は null、x は列の中央、y は縦軸の�
 });
 
 test('lineSegments: 値の無い点で線を切り、y は上下を反転して小数 2 桁にする', () => {
-  assert.deepEqual(
-    lineSegments([{ x: 12.5, y: 0 }, { x: 37.5, y: 25 }, null, { x: 87.5, y: 50 }]),
-    ['12.50,100.00 37.50,75.00', '87.50,50.00'],
-  );
+  assert.deepEqual(lineSegments([{ x: 12.5, y: 0 }, { x: 37.5, y: 25 }, null, { x: 87.5, y: 50 }]), [
+    '12.50,100.00 37.50,75.00',
+    '87.50,50.00',
+  ]);
 });
 
 test('lineSegments: 先頭・末尾の null は線を作らない', () => {

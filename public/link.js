@@ -20,7 +20,10 @@ export const normalizeUrl = (s) => {
 export const linkMarkdown = (url, name = '') => {
   const u = normalizeUrl(url);
   if (!u) return null;
-  const label = (name ?? '').replace(/\s+/g, ' ').trim().replace(/[\\[\]*_`<]/g, '\\$&');
+  const label = (name ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\\[\]*_`<]/g, '\\$&');
   if (!label) return u;
   return `[${label}](${/[()]/.test(u) ? `<${u}>` : u})`;
 };
@@ -72,13 +75,27 @@ const scanLinks = (text) => {
     const before = text.slice(0, start);
     if (dest !== undefined) {
       const image = before.endsWith('!') && !before.endsWith('\\!');
-      found.push({ start, end: start + whole.length, url: normalizeUrl(dest.replace(/^<|>$/g, '')), name: label.replace(/\\(.)/g, '$1').trim(), image, fixed: false });
+      found.push({
+        start,
+        end: start + whole.length,
+        url: normalizeUrl(dest.replace(/^<|>$/g, '')),
+        name: label.replace(/\\(.)/g, '$1').trim(),
+        image,
+        fixed: false,
+      });
       continue;
     }
     const raw = auto ?? trimBareUrl(whole);
     const lineHead = before.slice(before.lastIndexOf('\n') + 1);
     const fixed = before.endsWith('](') || before.endsWith('](<') || REF_DEF_HEAD_RE.test(lineHead);
-    found.push({ start, end: start + (auto !== undefined ? whole.length : raw.length), url: normalizeUrl(raw), name: '', image: false, fixed });
+    found.push({
+      start,
+      end: start + (auto !== undefined ? whole.length : raw.length),
+      url: normalizeUrl(raw),
+      name: '',
+      image: false,
+      fixed,
+    });
   }
   return found.filter((l) => l.url);
 };
@@ -139,7 +156,13 @@ const maskCode = (body) => {
     if (fence) {
       out.push(blank(line));
       // 閉じるのは、開いたのと同じ記号が同じ数以上だけの行
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !line.slice(line.indexOf(f[1]) + f[1].length).trim()) fence = null;
+      if (
+        f &&
+        f[1][0] === fence[0] &&
+        f[1].length >= fence.length &&
+        !line.slice(line.indexOf(f[1]) + f[1].length).trim()
+      )
+        fence = null;
     } else if (f) {
       flush();
       out.push(blank(line));
@@ -202,7 +225,8 @@ export const linkKind = (url) => {
   if (under('atlassian.net') && path.startsWith('/wiki')) return { kind: 'confluence', label: 'Confluence' };
   if (under('atlassian.net')) return { kind: 'jira', label: 'Jira' };
   if (under('slack.com')) return { kind: 'slack', label: 'Slack' };
-  if (host === 'docs.google.com' && path.startsWith('/spreadsheets')) return { kind: 'sheets', label: 'スプレッドシート' };
+  if (host === 'docs.google.com' && path.startsWith('/spreadsheets'))
+    return { kind: 'sheets', label: 'スプレッドシート' };
   if (host === 'docs.google.com' && path.startsWith('/document')) return { kind: 'gdocs', label: 'ドキュメント' };
   if (host === 'docs.google.com' && path.startsWith('/presentation')) return { kind: 'slides', label: 'スライド' };
   if (under('kickflow.com')) return { kind: 'kickflow', label: 'kickflow' };

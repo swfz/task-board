@@ -5,7 +5,16 @@ import { readdir } from 'node:fs/promises';
 import { assignIds, assignIdsWithBackfill } from './assign-ids.ts';
 import { ContextStore } from './context.ts';
 import { HistoryService } from './history.ts';
-import { editTagsLine, normalizeKey, parseTask, setDueLine, taskIdOf, todoBlocks, todoRange, toggleLine } from './todo.ts';
+import {
+  editTagsLine,
+  normalizeKey,
+  parseTask,
+  setDueLine,
+  taskIdOf,
+  todoBlocks,
+  todoRange,
+  toggleLine,
+} from './todo.ts';
 import type { BlockRef } from './vault.ts';
 import { Vault } from './vault.ts';
 import { eolCounts, makeCrlfFixture, readText, removeDir, writeText } from './testutil.ts';
@@ -15,7 +24,13 @@ const LATEST = '2026-11-23';
 const setup = async () => {
   const f = await makeCrlfFixture();
   const notes = `${f.vault}/daily_note`;
-  return { ...f, v: new Vault(f.vault, f.backup), store: new ContextStore(f.contexts), notes, p: (d: string) => `${notes}/${d}.md` };
+  return {
+    ...f,
+    v: new Vault(f.vault, f.backup),
+    store: new ContextStore(f.contexts),
+    notes,
+    p: (d: string) => `${notes}/${d}.md`,
+  };
 };
 
 const refs = async (v: Vault, date: string): Promise<BlockRef[]> =>
@@ -33,18 +48,29 @@ test('読む: CRLF のノートでも Todo の範囲・ブロック・キー・I
   try {
     const crlf = await readText(p(LATEST));
     assertPureCrlf(crlf);
-    await writeText(`${notes}/2026-11-24.md`, crlf.replaceAll('\r\n', '\n').replace('- [ ] 資料Dを読む', '- [ ] 資料Dを読む [id:: k7m2qx]'));
+    await writeText(
+      `${notes}/2026-11-24.md`,
+      crlf.replaceAll('\r\n', '\n').replace('- [ ] 資料Dを読む', '- [ ] 資料Dを読む [id:: k7m2qx]'),
+    );
     await writeText(p(LATEST), crlf.replace('- [ ] 資料Dを読む', '- [ ] 資料Dを読む [id:: k7m2qx]'));
     const a = await v.readNote(LATEST);
     const b = await v.readNote('2026-11-24');
     assert.deepEqual(a.lines, b.lines);
-    assert.equal(a.lines.some((l) => l.includes('\r')), false);
+    assert.equal(
+      a.lines.some((l) => l.includes('\r')),
+      false,
+    );
     assert.deepEqual(todoRange(a.lines), [5, 12]);
     const blocks = todoBlocks(a.lines);
     assert.deepEqual(blocks, todoBlocks(b.lines));
     assert.deepEqual(
       blocks.map((x) => x.raw),
-      ['- [ ] 請求書Cを送る [due:: 2026-11-28]', '- [ ] 資料Dを読む [id:: k7m2qx]', '- [x] 会議室を予約する', '- [ ] 備品Eを発注する ^blk1'],
+      [
+        '- [ ] 請求書Cを送る [due:: 2026-11-28]',
+        '- [ ] 資料Dを読む [id:: k7m2qx]',
+        '- [x] 会議室を予約する',
+        '- [ ] 備品Eを発注する ^blk1',
+      ],
     );
     assert.deepEqual(blocks[0].children, ['    - 宛先を確認する']);
     assert.equal(normalizeKey(blocks[3].raw), '備品Eを発注する');
@@ -63,7 +89,10 @@ test('読む: CRLF のノートでも Todo の範囲・ブロック・キー・I
  * 同じ内容の LF と CRLF のノートに同じ操作をして、CRLF 側の結果が「LF 側の結果の改行を CRLF にしたもの」と一致するか。
  * LF 側は既存の挙動（LF のまま）であることも確かめる
  */
-const sameAsLf = async (op: (v: Vault, date: string) => Promise<void>, base?: (crlf: string) => string): Promise<string> => {
+const sameAsLf = async (
+  op: (v: Vault, date: string) => Promise<void>,
+  base?: (crlf: string) => string,
+): Promise<string> => {
   const { dir, v, notes, p } = await setup();
   try {
     const crlf = base ? base(await readText(p(LATEST))) : await readText(p(LATEST));
@@ -216,7 +245,9 @@ test('混在: 書き換えた行の改行コードはその行の元のまま。
     });
     assert.equal(
       toggled,
-      text.replace('- [ ] 請求書Cを送る', '- [x] 請求書Cを送る').replace('- [ ] 資料Dを読む', '- [ ] 資料Dを読む [id:: k7m2qx]'),
+      text
+        .replace('- [ ] 請求書Cを送る', '- [x] 請求書Cを送る')
+        .replace('- [ ] 資料Dを読む', '- [ ] 資料Dを読む [id:: k7m2qx]'),
     );
   }
 });
@@ -299,8 +330,7 @@ test('--backfill: CRLF・LF・混在の過去のノートにも ID を書き、�
     const r = await assignIdsWithBackfill(v, store, LATEST, false);
     assert.equal(r.plan.length, 3);
     const today = await readText(p(LATEST));
-    const idOf = (prefix: string) =>
-      taskIdOf(today.split('\r\n').find((l) => l.startsWith(prefix))!)!;
+    const idOf = (prefix: string) => taskIdOf(today.split('\r\n').find((l) => l.startsWith(prefix))!)!;
     const [c, e] = [idOf('- [ ] 請求書Cを送る'), idOf('- [ ] 備品Eを発注する')];
     assert.ok(c && e);
     // 請求書C と 備品E は 11-10 まで、資料D は 11-20 まで遡る

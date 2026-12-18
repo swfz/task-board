@@ -84,7 +84,8 @@ export const buildEvents = (newestFirst: ScanEntry[]): HistoryEvent[] => {
     if (!prev) {
       events.push({ date, type: 'added', status: snap.status, due: snap.due });
     } else {
-      if (prev.status !== snap.status) events.push({ date, type: 'status_changed', from: prev.status, to: snap.status });
+      if (prev.status !== snap.status)
+        events.push({ date, type: 'status_changed', from: prev.status, to: snap.status });
       if (prev.due !== snap.due) events.push({ date, type: 'due_changed', from: prev.due, to: snap.due });
       const added = multisetMinus(snap.children, prev.children);
       const removed = multisetMinus(prev.children, snap.children);
@@ -228,7 +229,7 @@ export class HistoryService {
     if (c.noteDate !== noteDate) return false;
     // 読んだ範囲の日付の並びと、その先にノートが残っているかが同じであること
     if (dates.length < c.deps.length || c.deps.some((d, i) => dates[i] !== d.date)) return false;
-    if ((dates.length > c.deps.length) !== c.hasMore) return false;
+    if (dates.length > c.deps.length !== c.hasMore) return false;
     for (const d of c.deps) {
       if ((await this.vault.noteMtime(d.date)) !== d.mtime) return false;
     }

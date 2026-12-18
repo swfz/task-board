@@ -23,13 +23,22 @@ const setup = async () => {
   const append = (input: AppendInput) =>
     board.run(async () => {
       const state = await board.rebuild();
-      return await appendContext({ vault, store, epicStore, state, nextId: async () => `ap${String(++n).padStart(4, '0')}` }, input);
+      return await appendContext(
+        { vault, store, epicStore, state, nextId: async () => `ap${String(++n).padStart(4, '0')}` },
+        input,
+      );
     });
   return { ...f, store, epicStore, vault, board, append, path: `${f.vault}/daily_note/${DATE}.md` };
 };
 
 const input = (target: Record<string, unknown>, rest: Record<string, unknown> = {}): AppendInput =>
-  parseAppendInput({ target, title: '背景', body: '- 結論: 3 件\n- 詳細は https://example.com/a', date: '2026-12-03', ...rest });
+  parseAppendInput({
+    target,
+    title: '背景',
+    body: '- 結論: 3 件\n- 詳細は https://example.com/a',
+    date: '2026-12-03',
+    ...rest,
+  });
 
 test('append: 節の形式と marker は title と本文から決まる（日付・出典は含めない）', () => {
   const marker = contextMarker('背景', '- a');
@@ -72,7 +81,9 @@ test('append: 既存本文のあるコンテキストへ追記し、行に ID �
     const row = s.tasks[0];
     assert.equal(row.contextId, 'aaaaaaaaaaa1');
     const before = (await store.get('aaaaaaaaaaa1'))!;
-    const r = await append(input({ date: DATE, line: row.line, original: row.raw }, { source: 'https://example.com/a' }));
+    const r = await append(
+      input({ date: DATE, line: row.line, original: row.raw }, { source: 'https://example.com/a' }),
+    );
     assert.equal(r.kind, 'task');
     assert.equal(r.contextId, 'aaaaaaaaaaa1');
     assert.equal(r.taskId, 'ap0001');
@@ -80,9 +91,15 @@ test('append: 既存本文のあるコンテキストへ追記し、行に ID �
     assert.equal(r.logAdded, true);
     const c = (await store.get('aaaaaaaaaaa1'))!;
     assert.ok(c.body.startsWith(before.body), '既存の本文は 1 文字も変えない');
-    assert.equal(c.body, `${before.body}\n${buildSection({ title: '背景', body: '- 結論: 3 件\n- 詳細は https://example.com/a', date: '2026-12-03', source: 'https://example.com/a' }, r.marker)}`);
+    assert.equal(
+      c.body,
+      `${before.body}\n${buildSection({ title: '背景', body: '- 結論: 3 件\n- 詳細は https://example.com/a', date: '2026-12-03', source: 'https://example.com/a' }, r.marker)}`,
+    );
     assert.equal(c.taskId, 'ap0001');
-    assert.deepEqual(c.log.map((e) => [e.date, e.text]), [['2026-12-03', '背景を登録']]);
+    assert.deepEqual(
+      c.log.map((e) => [e.date, e.text]),
+      [['2026-12-03', '背景を登録']],
+    );
     assert.ok((await readText(path)).includes('[id:: ap0001] ^e41560'));
     assert.equal((await board.refresh()).tasks[0].contextId, 'aaaaaaaaaaa1');
   } finally {
@@ -109,7 +126,10 @@ test('append: 同じ内容の再実行は本文もログも増やさない。log
     assert.equal(dup.logAdded, false);
     const c = (await store.get(first.contextId))!;
     assert.equal(c.body, once.body);
-    assert.deepEqual(c.log.map((e) => e.text), ['背景を登録', '背景を再確認']);
+    assert.deepEqual(
+      c.log.map((e) => e.text),
+      ['背景を登録', '背景を再確認'],
+    );
     // 別の節は追記する。log: null なら作業ログは残さない
     const other = await append(input({ taskId: first.taskId }, { title: '調査結果', log: null }));
     assert.deepEqual([other.appended, other.logAdded], [true, false]);
@@ -217,7 +237,10 @@ test('append: エピックは既存の名前だけ。createEpic で新規、以�
 
     // 以前の名前は 400（今の名前を案内）
     await epicStore.rename('新しいエピック', '改名後');
-    await assert.rejects(append(input({ epic: '新しいエピック' })), (e: Error) => e instanceof InvalidInputError && e.message.includes('改名後'));
+    await assert.rejects(
+      append(input({ epic: '新しいエピック' })),
+      (e: Error) => e instanceof InvalidInputError && e.message.includes('改名後'),
+    );
   } finally {
     await removeDir(dir);
   }

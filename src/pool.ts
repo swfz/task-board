@@ -5,7 +5,11 @@
  * items の各要素に fn を、同時に最大 limit 件まで実行する。結果は items と同じ順で返す。
  * どれかが失敗したら新しい要素の投入をやめ、実行中のものが終わるのを待ってから最初のエラーで reject する
  */
-export const mapLimit = async <T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> => {
+export const mapLimit = async <T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> => {
   if (!Number.isInteger(limit) || limit < 1) throw new RangeError(`limit は 1 以上の整数: ${limit}`);
   const out = new Array<R>(items.length);
   let next = 0;

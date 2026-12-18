@@ -87,10 +87,7 @@ const main = async (): Promise<void> => {
     process.exit(2);
   }
   const env = process.env;
-  const vault = new Vault(
-    vaultRoot(env),
-    env.TASK_BOARD_BACKUP_DIR ?? join(homedir(), 'tmp/task-board'),
-  );
+  const vault = new Vault(vaultRoot(env), env.TASK_BOARD_BACKUP_DIR ?? join(homedir(), 'tmp/task-board'));
   const store = new ContextStore(env.TASK_CONTEXT_DIR ?? join(homedir(), '.local/share/task-context'));
   const dryRun = values['dry-run'];
   const r = values.backfill

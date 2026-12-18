@@ -16,11 +16,14 @@ test('doneStats: 初めて完了で現れた日に数え、直近 14 日を古�
   );
   assert.equal(s.days.length, 14);
   assert.deepEqual(s.days[0], { date: '2026-11-19', count: 0, added: 0, open: null });
-  assert.deepEqual(s.days.slice(-3).map((d) => [d.date, d.count]), [
-    ['2026-11-30', 1],
-    ['2026-12-01', 1],
-    ['2026-12-02', 2],
-  ]);
+  assert.deepEqual(
+    s.days.slice(-3).map((d) => [d.date, d.count]),
+    [
+      ['2026-11-30', 1],
+      ['2026-12-01', 1],
+      ['2026-12-02', 2],
+    ],
+  );
   assert.equal(s.today, 2);
   assert.equal(s.week, 4);
 });
@@ -48,7 +51,10 @@ test('doneStats: 期間より前に完了したものは数えず、7 日より�
     ],
     TODAY,
   );
-  assert.equal(s.days.reduce((n, d) => n + d.count, 0), 3);
+  assert.equal(
+    s.days.reduce((n, d) => n + d.count, 0),
+    3,
+  );
   assert.equal(s.days.find((d) => d.date === '2026-11-20')?.count, 1);
   assert.equal(s.week, 1);
   assert.equal(s.today, 0);
@@ -76,7 +82,10 @@ test('doneStats: ID の無い完了の後に同じ本文が ID 付きで出た�
     ],
     TODAY,
   );
-  assert.deepEqual(s.days.slice(-3).map((d) => d.count), [1, 0, 1]);
+  assert.deepEqual(
+    s.days.slice(-3).map((d) => d.count),
+    [1, 0, 1],
+  );
 });
 
 test('doneStats: 取り消し（-）は完了に数えない', () => {
@@ -141,7 +150,10 @@ test('doneStats 追加: 期間の前からあるタスクは期間の初日の�
   // 期間は 11-19 から。old / old2 は 11-10 から、new は 11-19 に初めて現れた
   assert.equal(s.days[0].date, '2026-11-19');
   assert.equal(s.days[0].added, 1);
-  assert.equal(s.days.reduce((n, d) => n + d.added, 0), 1);
+  assert.equal(
+    s.days.reduce((n, d) => n + d.added, 0),
+    1,
+  );
 });
 
 test('doneStats 未完了: 完了・取り消しを除いた行の数。空のノートとノートの無い日は前の値を引き継ぐ。前が無ければ null', () => {
@@ -156,9 +168,10 @@ test('doneStats 未完了: 完了・取り消しを除いた行の数。空の�
     TODAY,
   );
   // 期間の初日（11-19）は、期間の前の 11-15 の値（2）を引き継ぐ
-  assert.deepEqual(pick(s, 'open', ['2026-11-19', '2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-24', '2026-12-02']), [
-    2, 3, 3, 3, 3, 0, 0,
-  ]);
+  assert.deepEqual(
+    pick(s, 'open', ['2026-11-19', '2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-24', '2026-12-02']),
+    [2, 3, 3, 3, 3, 0, 0],
+  );
   // 期間の前にノートが無ければ、最初の中身のあるノートまでは null
   const n = doneStats([{ date: '2026-11-30', tasks: [t('a', ' ')] }], TODAY);
   assert.deepEqual(pick(n, 'open', ['2026-11-29', '2026-11-30', '2026-12-01']), [null, 1, 1]);

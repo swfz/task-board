@@ -9,10 +9,16 @@ import { listDir, makeIdFixture, readText, removeDir, writeText } from './testut
 
 const setup = async () => {
   const f = await makeIdFixture();
-  return { ...f, v: new Vault(f.vault, f.backup), store: new ContextStore(f.contexts), path: `${f.vault}/daily_note/2026-11-29.md` };
+  return {
+    ...f,
+    v: new Vault(f.vault, f.backup),
+    store: new ContextStore(f.contexts),
+    path: `${f.vault}/daily_note/2026-11-29.md`,
+  };
 };
 
-const refs = (text: string) => todoBlocks(text.split('\n')).map((b) => ({ line: b.line, original: b.raw, children: b.children }));
+const refs = (text: string) =>
+  todoBlocks(text.split('\n')).map((b) => ({ line: b.line, original: b.raw, children: b.children }));
 
 test('applyTaskIds（ID を振る）: ID の無いタスク行だけに付け、ほかの行・ID 以外の部分・末尾改行は変えない', async () => {
   const { dir, v, store, path, backup } = await setup();
@@ -38,11 +44,20 @@ test('applyTaskIds（ID を振る）: ID の無いタスク行だけに付け、
     }
     // 全タスクに ID が付き、既存の ID と重複しない
     const ids = todoBlocks(a).map((x) => taskIdOf(x.raw));
-    assert.equal(ids.every((x) => x), true);
+    assert.equal(
+      ids.every((x) => x),
+      true,
+    );
     assert.equal(new Set(plan.map((p) => p.id)).size, 3);
-    assert.equal(plan.some((p) => ['k7m2qx', 'b8n3wy', 'dupq23'].includes(p.id)), false);
+    assert.equal(
+      plan.some((p) => ['k7m2qx', 'b8n3wy', 'dupq23'].includes(p.id)),
+      false,
+    );
     // blockid つきの行は blockid の手前に入る
-    assert.match(a.find((l) => l.includes('期限つきのIDの無いタスク'))!, /\[due:: 2026-12-05\] \[id:: [a-z2-9]{6}\] \^blk02$/);
+    assert.match(
+      a.find((l) => l.includes('期限つきのIDの無いタスク'))!,
+      /\[due:: 2026-12-05\] \[id:: [a-z2-9]{6}\] \^blk02$/,
+    );
     assert.equal((await listDir(backup)).length, 1);
     assert.equal(await readText(`${backup}/${(await listDir(backup))[0]}`), before);
   } finally {
@@ -55,7 +70,11 @@ test('applyTaskIds: 1 ブロックでも外部で変わっていたら ConflictE
   try {
     const before = await readText(path);
     const blocks = refs(before);
-    const plan = planTaskIds(blocks, () => true, () => 'zzzzzz');
+    const plan = planTaskIds(
+      blocks,
+      () => true,
+      () => 'zzzzzz',
+    );
     await writeText(path, before.replace('IDの無いタスク #home', 'IDの無いタスク #home 追記'));
     await assert.rejects(v.applyTaskIds('2026-11-29', blocks, plan), ConflictError);
     assert.equal((await readText(path)).includes('zzzzzz'), false);

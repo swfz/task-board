@@ -129,7 +129,10 @@ test('pickedAfterRemove: サブ項目の間に空行があるブロックを消�
   const got = pickedAfterRemove(picked, 3, before, after);
   assert.deepEqual(got, [pickEntry(after[0]), pickEntry(after[2])]);
   // 行番号で詰める方法（3 + 2 + 1 = 3 行）だと、7 → 4 行目の B を指してしまう（全文が違うので外れる）
-  assert.equal(after.find((x) => x.line === 7 - 3), after[1]);
+  assert.equal(
+    after.find((x) => x.line === 7 - 3),
+    after[1],
+  );
   assert.equal(taskAfterRemove(pickEntry(before[2]), 3, before, after), after[1]);
 });
 
@@ -137,7 +140,13 @@ test('pickedAfterRemove: 一覧の件数が 1 件減っていなければ（外�
   const before = [t('A', 3, '- [ ] A'), t(K(0), 4, '- [ ] S'), t(K(1), 5, '- [ ] S'), t('C', 6, '- [ ] C')];
   const picked = [pickEntry(before[2]), pickEntry(before[3])];
   // A を消したが、同時に外部で X が 2 行足され、後ろが 1 行ずれた
-  const after = [t('X', 3, '- [ ] X'), t('Y', 4, '- [ ] Y'), t(K(0), 5, '- [ ] S'), t(K(1), 6, '- [ ] S'), t('C', 7, '- [ ] C')];
+  const after = [
+    t('X', 3, '- [ ] X'),
+    t('Y', 4, '- [ ] Y'),
+    t(K(0), 5, '- [ ] S'),
+    t(K(1), 6, '- [ ] S'),
+    t('C', 7, '- [ ] C'),
+  ];
   // C は全文が一意なので付け替える。S は同じ全文が 2 つあり、同じ id の行も行番号がずれたので外す
   assert.deepEqual(pickedAfterRemove(picked, 3, before, after), [pickEntry(after[4])]);
 });
@@ -146,7 +155,12 @@ test('resolvePicked: 外部の書き換えで行がずれたとき、全文が�
   const before = [t('A\u00000', 3, '- [ ] A'), t(K(0), 4, '- [ ] S'), t(K(1), 5, '- [ ] S')];
   const picked = [pickEntry(before[0]), pickEntry(before[2])];
   // 先頭に行が 1 つ増えて全体が 1 行ずれた。5 行目には別の S（元の 4 行目）が来ている
-  const after = [t('X\u00000', 3, '- [ ] X'), t('A\u00000', 4, '- [ ] A'), t(K(0), 5, '- [ ] S'), t(K(1), 6, '- [ ] S')];
+  const after = [
+    t('X\u00000', 3, '- [ ] X'),
+    t('A\u00000', 4, '- [ ] A'),
+    t(K(0), 5, '- [ ] S'),
+    t(K(1), 6, '- [ ] S'),
+  ];
   // A は一意なので付け替える。S は 2 つあってどれか決められないので外す（別の S を指さない）
   assert.deepEqual(resolvePicked(picked, after), [pickEntry(after[1])]);
 });

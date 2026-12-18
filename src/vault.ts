@@ -184,7 +184,10 @@ export class Vault {
 
   /** 今日以前で `## Todo` にブロックがある最も新しいノート（新しい順に lookback 件まで見る） */
   async findLatest(today: string, lookback = 7): Promise<string | null> {
-    const dates = (await this.listDates()).filter((d) => d <= today).reverse().slice(0, lookback);
+    const dates = (await this.listDates())
+      .filter((d) => d <= today)
+      .reverse()
+      .slice(0, lookback);
     for (const d of dates) {
       const note = await this.readNote(d);
       if (todoBlocks(note.lines).length > 0) return d;
@@ -292,7 +295,9 @@ export class Vault {
     }
     const j = direction === 'up' ? idx - 1 : idx + 1;
     if (j < 0 || j >= blocks.length) {
-      throw new InvalidInputError(direction === 'up' ? '先頭のタスクは上へ動かせません' : '末尾のタスクは下へ動かせません');
+      throw new InvalidInputError(
+        direction === 'up' ? '先頭のタスクは上へ動かせません' : '末尾のタスクは下へ動かせません',
+      );
     }
     if (blocks[j].line !== neighbor.line || !sameBlock(lines, neighbor)) {
       throw new ConflictError('隣のタスクが外部で変更されています。再読み込みしてください');
@@ -336,7 +341,8 @@ export class Vault {
     const next = [...lines];
     for (const p of plan) {
       const b = blocks.find((x) => x.line === p.line);
-      if (!b || taskIdOf(b.original) !== null) throw new InvalidInputError(`${p.line + 1} 行目には ID を付けられません`);
+      if (!b || taskIdOf(b.original) !== null)
+        throw new InvalidInputError(`${p.line + 1} 行目には ID を付けられません`);
       next[p.line] = withTaskId(b.original, p.id);
     }
     await this.writeIfChanged(date, path, content, { lines: next, seps });
@@ -349,7 +355,11 @@ export class Vault {
    * 編集の対象がトップレベルのタスク行でない・元の行と違う・改行を含むなら InvalidInputError。
    * 何も変わらなければ書かない（バックアップも取らない）
    */
-  async rewriteTaskLines(date: string, expected: string, edits: { line: number; original: string; next: string }[]): Promise<void> {
+  async rewriteTaskLines(
+    date: string,
+    expected: string,
+    edits: { line: number; original: string; next: string }[],
+  ): Promise<void> {
     const path = this.notePath(date);
     const content = await readFile(path, 'utf8');
     if (content !== expected) throw new ConflictError('ノートが外部で変更されています');

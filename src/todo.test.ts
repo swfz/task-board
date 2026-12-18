@@ -45,7 +45,10 @@ test('todoBlocks: トップレベルの - [ 行とインデント行を 1 ブロ
   assert.deepEqual(blocks[6].children, []);
   assert.deepEqual(blocks[7].raw, '- [/] 進行中のタスク');
   // Habits のチェックボックスは拾わない
-  assert.deepEqual(blocks.some((b) => b.raw.includes('散歩')), false);
+  assert.deepEqual(
+    blocks.some((b) => b.raw.includes('散歩')),
+    false,
+  );
 });
 
 test('insertIndex: リスト最終行の直後、リストが無ければ見出しの直後', () => {
@@ -66,7 +69,9 @@ test('normalizeKey: チェック状態・due・blockid・空白を除く', () =>
 });
 
 test('parseTask: 期限・リンク・タグ・blockid を取り出す', () => {
-  const t = parseTask('- [ ] 週次レビューの準備 [[work/tasks/週次レビュー|レビュー]] #review [due:: 2026-12-03] ^abc-1');
+  const t = parseTask(
+    '- [ ] 週次レビューの準備 [[work/tasks/週次レビュー|レビュー]] #review [due:: 2026-12-03] ^abc-1',
+  );
   assert.deepEqual(t.checked, false);
   assert.deepEqual(t.due, '2026-12-03');
   assert.deepEqual(t.links, ['work/tasks/週次レビュー|レビュー']);
@@ -98,7 +103,10 @@ test('editBodyLine: 状態・期限・blockid を保って本文を差し替え�
 test('setDueLine: 期限の追加・変更・削除', () => {
   assert.deepEqual(setDueLine('- [ ] a', '2026-12-01'), '- [ ] a [due:: 2026-12-01]');
   assert.deepEqual(setDueLine('- [ ] a ^blk', '2026-12-01'), '- [ ] a [due:: 2026-12-01] ^blk');
-  assert.deepEqual(setDueLine('- [ ] a [due:: 2026-11-01] #t ^blk', '2026-12-01'), '- [ ] a [due:: 2026-12-01] #t ^blk');
+  assert.deepEqual(
+    setDueLine('- [ ] a [due:: 2026-11-01] #t ^blk', '2026-12-01'),
+    '- [ ] a [due:: 2026-12-01] #t ^blk',
+  );
   assert.deepEqual(setDueLine('- [ ] a [due:: 2026-11-01] ^blk', null), '- [ ] a ^blk');
   assert.deepEqual(setDueLine('- [ ] a [due:: 2026-11-01] b', null), '- [ ] a b');
   assert.deepEqual(setDueLine('- [ ] a [due:: 2026-11-01]', null), '- [ ] a');
@@ -284,7 +292,10 @@ test('parseTask / normalizeKey: [epic:: ] をエピックとして取り出し�
 
 test('setEpicLine: 本文・タグの後ろ（期限・ID・blockid の手前）に足し、既存はその位置で置き換え、空なら外す', () => {
   assert.equal(setEpicLine('- [ ] a #t', 'X'), '- [ ] a #t [epic:: X]');
-  assert.equal(setEpicLine('- [ ] a [due:: 2026-12-01] [id:: k] ^b', 'X'), '- [ ] a [epic:: X] [due:: 2026-12-01] [id:: k] ^b');
+  assert.equal(
+    setEpicLine('- [ ] a [due:: 2026-12-01] [id:: k] ^b', 'X'),
+    '- [ ] a [epic:: X] [due:: 2026-12-01] [id:: k] ^b',
+  );
   assert.equal(setEpicLine('- [x] a ^b', ' 新  規 '), '- [x] a [epic:: 新 規] ^b');
   assert.equal(setEpicLine('- [ ] a [epic:: X] [due:: 2026-12-01]', 'Y'), '- [ ] a [epic:: Y] [due:: 2026-12-01]');
   assert.equal(setEpicLine('- [ ] a [epic:: X] [epic:: Z]', 'Y'), '- [ ] a [epic:: Y]');
@@ -301,8 +312,14 @@ test('setEpicLine: 本文・タグの後ろ（期限・ID・blockid の手前）
 
 test('エピックがあっても、期限・タグ・本文の編集はエピックを保つ', () => {
   assert.equal(setDueLine('- [ ] a [epic:: X]', '2026-12-01'), '- [ ] a [epic:: X] [due:: 2026-12-01]');
-  assert.equal(editTagsLine('- [ ] a [epic:: X] [due:: 2026-12-01]', ['t'], []), '- [ ] a #t [epic:: X] [due:: 2026-12-01]');
+  assert.equal(
+    editTagsLine('- [ ] a [epic:: X] [due:: 2026-12-01]', ['t'], []),
+    '- [ ] a #t [epic:: X] [due:: 2026-12-01]',
+  );
   assert.equal(editTagsLine('- [ ] a #t [epic:: X]', [], ['t']), '- [ ] a [epic:: X]');
-  assert.equal(editBodyLine('- [ ] a [epic:: X] [due:: 2026-12-01] [id:: k]', 'b'), '- [ ] b [epic:: X] [due:: 2026-12-01] [id:: k]');
+  assert.equal(
+    editBodyLine('- [ ] a [epic:: X] [due:: 2026-12-01] [id:: k]', 'b'),
+    '- [ ] b [epic:: X] [due:: 2026-12-01] [id:: k]',
+  );
   assert.throws(() => editBodyLine('- [ ] a', 'b [epic:: X]'), InvalidInputError);
 });

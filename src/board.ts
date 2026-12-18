@@ -17,7 +17,10 @@ import type { EpicMembers, EpicSummary } from './epics.ts';
 import { epicMembers, summarizeEpics } from './epics.ts';
 
 /** 画面に渡すセッション一覧。sessions が読めなければ空にして sessionsBroken を立てる（画面は追加・削除を止めて理由を出す） */
-const sessionsView = (c: { sessions?: ClaudeSession[]; sessionsRaw?: string }): { sessions: ClaudeSession[]; sessionsBroken?: true } =>
+const sessionsView = (c: {
+  sessions?: ClaudeSession[];
+  sessionsRaw?: string;
+}): { sessions: ClaudeSession[]; sessionsBroken?: true } =>
   c.sessionsRaw !== undefined ? { sessions: [], sessionsBroken: true } : { sessions: c.sessions ?? [] };
 
 export const PAST_DONE_DAYS = 14;
@@ -73,7 +76,13 @@ export interface BoardState {
   note: { date: string; obsidianUrl: string } | null;
   tasks: TaskView[];
   orphans: OrphanView[];
-  contexts: Record<string, Pick<TaskContext, 'id' | 'task' | 'taskId' | 'status' | 'updated' | 'body' | 'log'> & { sessions: ClaudeSession[]; sessionsBroken?: true }>;
+  contexts: Record<
+    string,
+    Pick<TaskContext, 'id' | 'task' | 'taskId' | 'status' | 'updated' | 'body' | 'log'> & {
+      sessions: ClaudeSession[];
+      sessionsBroken?: true;
+    }
+  >;
   unresolvedLinks: number;
   /** ID の無いタスクの件数（「ID を振る」の対象） */
   missingIds: number;
@@ -82,7 +91,10 @@ export interface BoardState {
   /** 日ごとの完了の件数（一覧の上の件数の行に出す） */
   done: DoneStats;
   /** エピックのコンテキスト（背景・目的、作業ログ、以前の名前）。エピック名の順 */
-  epicContexts: (Pick<EpicContext, 'id' | 'name' | 'aliases' | 'updated' | 'body' | 'log'> & { sessions: ClaudeSession[]; sessionsBroken?: true })[];
+  epicContexts: (Pick<EpicContext, 'id' | 'name' | 'aliases' | 'updated' | 'body' | 'log'> & {
+    sessions: ClaudeSession[];
+    sessionsBroken?: true;
+  })[];
 }
 
 /** 照合でコンテキストが付きうる行か（同じキーの先頭の行、または行の ID の先頭の行） */
@@ -219,7 +231,15 @@ export class Board {
         date: d,
         tasks: todoBlocks(note.lines).map((b) => {
           const t = parseTask(b.raw);
-          return { status: t.status, key: t.key, taskId: t.taskId, epic: t.epic, due: t.due, body: t.body, line: b.line };
+          return {
+            status: t.status,
+            key: t.key,
+            taskId: t.taskId,
+            epic: t.epic,
+            due: t.due,
+            body: t.body,
+            line: b.line,
+          };
         }),
       };
     });
@@ -274,7 +294,10 @@ export class Board {
       for (const b of result.bindings) {
         await this.store.update(
           b.id,
-          { ...(b.task !== undefined ? { task: b.task } : {}), ...(b.taskId !== undefined ? { taskId: b.taskId } : {}) },
+          {
+            ...(b.task !== undefined ? { task: b.task } : {}),
+            ...(b.taskId !== undefined ? { taskId: b.taskId } : {}),
+          },
           false,
         );
       }
@@ -285,14 +308,15 @@ export class Board {
     for (const t of tasks) t.duplicateId = !!t.taskId && dupIds.has(t.taskId);
 
     // 再紐付けの候補は、コンテキストの無いタスクのうち、照合で付く行（同じキーの先頭の行か、その ID の先頭の行）だけ
-    const free = tasks
-      .map((t, i) => ({ t, i }))
-      .filter(({ t }) => t.contextId === null && isBindable(tasks, t));
+    const free = tasks.map((t, i) => ({ t, i })).filter(({ t }) => t.contextId === null && isBindable(tasks, t));
     const orphans: OrphanView[] = result.orphans.map((c) => ({
       id: c.id,
       task: c.task,
       updated: c.updated,
-      candidates: topCandidates(c.task, free.map(({ t }) => t)).map(({ index, score }) => ({
+      candidates: topCandidates(
+        c.task,
+        free.map(({ t }) => t),
+      ).map(({ index, score }) => ({
         taskId: free[index].t.id,
         body: free[index].t.body,
         score: Math.round(score * 100) / 100,
@@ -318,9 +342,9 @@ export class Board {
       vaultName: this.vaultName,
       note: date
         ? {
-          date,
-          obsidianUrl: `obsidian://open?vault=${encodeURIComponent(this.vaultName)}&file=daily_note/${date}`,
-        }
+            date,
+            obsidianUrl: `obsidian://open?vault=${encodeURIComponent(this.vaultName)}&file=daily_note/${date}`,
+          }
         : null,
       tasks,
       orphans,
@@ -330,7 +354,15 @@ export class Board {
       duplicateIds: result.duplicateIds,
       done: await this.doneStats(today),
       epicContexts: ((await this.epicStore?.list()) ?? [])
-        .map((c) => ({ id: c.id, name: c.name, aliases: c.aliases, updated: c.updated, body: c.body, log: c.log, ...sessionsView(c) }))
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          aliases: c.aliases,
+          updated: c.updated,
+          body: c.body,
+          log: c.log,
+          ...sessionsView(c),
+        }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ja')),
     };
     const json = JSON.stringify(body);

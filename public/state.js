@@ -38,14 +38,15 @@ export const eventText = (e) => {
     case 'added':
       return `Todo に追加（${statusLabel(e.status)}${e.due ? `、期限 ${e.due}` : ''}）`;
     case 'due_changed':
-      return e.from === null ? `期限を設定: ${e.to}` : e.to === null ? `期限を削除（${e.from}）` : `期限を変更: ${e.from} → ${e.to}`;
+      return e.from === null
+        ? `期限を設定: ${e.to}`
+        : e.to === null
+          ? `期限を削除（${e.from}）`
+          : `期限を変更: ${e.from} → ${e.to}`;
     case 'status_changed':
       return `状態: ${statusLabel(e.from)} → ${statusLabel(e.to)}`;
     case 'children_changed':
-      return [
-        ...e.added.map((c) => `＋ ${wikiText(c)}`),
-        ...e.removed.map((c) => `－ ${wikiText(c)}`),
-      ].join('\n');
+      return [...e.added.map((c) => `＋ ${wikiText(c)}`), ...e.removed.map((c) => `－ ${wikiText(c)}`)].join('\n');
     default:
       return e.type;
   }
@@ -66,8 +67,6 @@ export const mergeTimeline = (history, log) => {
     .map((e, i) => ({ kind: 'auto', date: e.date, order: i, event: e }));
   const manual = (log ?? []).map((l, i) => ({ kind: 'log', date: l.date, order: i, entry: l }));
   return [...auto, ...manual].sort(
-    (a, b) =>
-      b.date.localeCompare(a.date) ||
-      (a.kind === b.kind ? b.order - a.order : a.kind === 'log' ? -1 : 1),
+    (a, b) => b.date.localeCompare(a.date) || (a.kind === b.kind ? b.order - a.order : a.kind === 'log' ? -1 : 1),
   );
 };

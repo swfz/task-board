@@ -70,9 +70,16 @@ test('dueLabel: 日付として読めない期限は書かれたまま出し、�
 });
 
 test('matchesDueFilter: 件数と同じ区分で絞り込む', () => {
-  const t = (due: string | null, status = ' ') => ({ due, group: dueGroup(due, TODAY), status, checked: status === 'x' || status === 'X' });
+  const t = (due: string | null, status = ' ') => ({
+    due,
+    group: dueGroup(due, TODAY),
+    status,
+    checked: status === 'x' || status === 'X',
+  });
   const pick = (f: 'overdue' | 'today' | 'tomorrow' | 'week') =>
-    ['2026-11-30', '2026-12-02', '2026-12-03', '2026-12-09', '2026-12-10'].filter((d) => matchesDueFilter(t(d), f, TODAY));
+    ['2026-11-30', '2026-12-02', '2026-12-03', '2026-12-09', '2026-12-10'].filter((d) =>
+      matchesDueFilter(t(d), f, TODAY),
+    );
   assert.deepEqual(pick('overdue'), ['2026-11-30']);
   assert.deepEqual(pick('today'), ['2026-12-02']);
   assert.deepEqual(pick('tomorrow'), ['2026-12-03']);
@@ -85,9 +92,18 @@ test('matchesDueFilter: 件数と同じ区分で絞り込む', () => {
 test('matchesAnyDueFilter / toggleDueFilter: 複数の区分はどれかに入れば残す（OR）。切り替えは DUE_FILTERS の順', () => {
   const t = (due: string | null) => ({ due, group: dueGroup(due, TODAY), status: ' ', checked: false });
   const days = ['2026-11-30', '2026-12-02', '2026-12-03', '2026-12-09', '2026-12-10'];
-  assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), ['today', 'tomorrow'], TODAY)), ['2026-12-02', '2026-12-03']);
-  assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), ['overdue', 'today'], TODAY)), ['2026-11-30', '2026-12-02']);
-  assert.deepEqual(days.filter((d) => matchesAnyDueFilter(t(d), [], TODAY)), []);
+  assert.deepEqual(
+    days.filter((d) => matchesAnyDueFilter(t(d), ['today', 'tomorrow'], TODAY)),
+    ['2026-12-02', '2026-12-03'],
+  );
+  assert.deepEqual(
+    days.filter((d) => matchesAnyDueFilter(t(d), ['overdue', 'today'], TODAY)),
+    ['2026-11-30', '2026-12-02'],
+  );
+  assert.deepEqual(
+    days.filter((d) => matchesAnyDueFilter(t(d), [], TODAY)),
+    [],
+  );
   assert.deepEqual(
     [...days, null].filter((d) => matchesAnyDueFilter(t(d), ['today', 'none'], TODAY)),
     ['2026-12-02', null],
@@ -120,7 +136,12 @@ test('daysBetween / relativeDays', () => {
 
 test('dueSummary: 超過・今日・明日・7 日以内（今日・明日を含む）・期限なしを数え、完了・取り消しは数えない', () => {
   // group はサーバーの dueGroup（src/todo.ts）で付ける
-  const t = (due: string | null, status = ' ') => ({ due, group: dueGroup(due, TODAY), status, checked: status === 'x' || status === 'X' });
+  const t = (due: string | null, status = ' ') => ({
+    due,
+    group: dueGroup(due, TODAY),
+    status,
+    checked: status === 'x' || status === 'X',
+  });
   assert.deepEqual(
     dueSummary(
       [
@@ -156,8 +177,14 @@ test('tomorrowSpan / 明日の区分: 翌営業日まで（金曜は土・日・
   const FRI = '2026-12-04';
   const t = (due: string) => ({ due, group: dueGroup(due, FRI), status: ' ', checked: false });
   const days = ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08'];
-  assert.deepEqual(days.filter((d) => matchesDueFilter(t(d), 'tomorrow', FRI)), ['2026-12-05', '2026-12-06', '2026-12-07']);
-  assert.deepEqual(days.filter((d) => isNearDue(d, FRI)), ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']);
+  assert.deepEqual(
+    days.filter((d) => matchesDueFilter(t(d), 'tomorrow', FRI)),
+    ['2026-12-05', '2026-12-06', '2026-12-07'],
+  );
+  assert.deepEqual(
+    days.filter((d) => isNearDue(d, FRI)),
+    ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07'],
+  );
   assert.deepEqual(dueSummary(days.map(t), FRI), { overdue: 0, today: 1, tomorrow: 3, week: 5, none: 0 });
 });
 
@@ -170,12 +197,23 @@ test('tomorrowSpan / 明日の区分: 祝日もとばして翌営業日まで', 
   const FRI = '2026-07-17';
   const t = (due: string) => ({ due, group: dueGroup(due, FRI), status: ' ', checked: false });
   const days = ['2026-07-17', '2026-07-20', '2026-07-21', '2026-07-22'];
-  assert.deepEqual(days.filter((d) => matchesDueFilter(t(d), 'tomorrow', FRI)), ['2026-07-20', '2026-07-21']);
-  assert.deepEqual(days.filter((d) => isNearDue(d, FRI)), ['2026-07-17', '2026-07-20', '2026-07-21']);
+  assert.deepEqual(
+    days.filter((d) => matchesDueFilter(t(d), 'tomorrow', FRI)),
+    ['2026-07-20', '2026-07-21'],
+  );
+  assert.deepEqual(
+    days.filter((d) => isNearDue(d, FRI)),
+    ['2026-07-17', '2026-07-20', '2026-07-21'],
+  );
 });
 
 test('openCount: 完了・取り消しを除いた全タスクの数（期限の区分に関係なく。dueSummary と同じ母集団）', () => {
-  const t = (status: string, due: string | null = null) => ({ due, group: dueGroup(due, TODAY), status, checked: status === 'x' || status === 'X' });
+  const t = (status: string, due: string | null = null) => ({
+    due,
+    group: dueGroup(due, TODAY),
+    status,
+    checked: status === 'x' || status === 'X',
+  });
   assert.equal(openCount([t(' '), t('/', '2026-11-01'), t('x'), t('X'), t('-'), t(' ', '2027-03-01'), t('>')]), 4);
   assert.equal(openCount([]), 0);
   assert.equal(openCount(null), 0);

@@ -78,7 +78,10 @@ test('replaceLine: 行が外部で変わっていたら ConflictError（409）�
     const edited = [...lines];
     edited[n] = '- [ ] 買い物リストを作る #home #urgent';
     await writeText(path, edited.join('\n'));
-    await assert.rejects(() => vault.replaceLine('2026-11-28', n, lines[n], '- [x] 買い物リストを作る #home'), ConflictError);
+    await assert.rejects(
+      () => vault.replaceLine('2026-11-28', n, lines[n], '- [x] 買い物リストを作る #home'),
+      ConflictError,
+    );
     // 行がずれた場合も同じ
     await assert.rejects(() => vault.replaceLine('2026-11-28', n + 1, lines[n], 'x'), ConflictError);
     await assert.rejects(() => vault.replaceLine('2026-11-28', 9999, lines[n], 'x'), ConflictError);
@@ -409,10 +412,16 @@ test('reorderTasks: 下から上へ、上から下へ、任意の位置へ動か
     const initial = await keyOrder();
     // 6 番目（小見出しの下）を 1 番目の前へ
     await vault.reorderTasks('2026-11-28', allBlocks((await readText(path)).split('\n')), moveOrder(8, 6, 1));
-    assert.deepEqual(await keyOrder(), [0, 6, 1, 2, 3, 4, 5, 7].map((i) => initial[i]));
+    assert.deepEqual(
+      await keyOrder(),
+      [0, 6, 1, 2, 3, 4, 5, 7].map((i) => initial[i]),
+    );
     // サブ項目つきの先頭を 4 番目（植物）の前へ
     await vault.reorderTasks('2026-11-28', allBlocks((await readText(path)).split('\n')), moveOrder(8, 0, 4));
-    assert.deepEqual(await keyOrder(), [6, 1, 2, 0, 3, 4, 5, 7].map((i) => initial[i]));
+    assert.deepEqual(
+      await keyOrder(),
+      [6, 1, 2, 0, 3, 4, 5, 7].map((i) => initial[i]),
+    );
     const l = (await readText(path)).split('\n');
     const i = l.findIndex((x) => x.startsWith('- [ ] 資料を作る'));
     assert.deepEqual(l.slice(i + 1, i + 3), ['    - 目次だけ先に決める', '    - 図は後回し']);
@@ -529,7 +538,12 @@ const without = (lines: string[], spans: [number, number][]): string[] => {
   return out;
 };
 const spanOf = (r: { line: number; children: string[] }): [number, number] => [r.line, r.line + 1 + r.children.length];
-const KEEP = ['', '### 小見出し（範囲は終わらない）', 'メモの地の文', '    - 地の文の後のインデント行（どのブロックにも入らない）'];
+const KEEP = [
+  '',
+  '### 小見出し（範囲は終わらない）',
+  'メモの地の文',
+  '    - 地の文の後のインデント行（どのブロックにも入らない）',
+];
 
 test('deleteTasks: 離れた 3 ブロックをサブ項目ごと 1 回で消し、間の行と末尾改行を保ち、バックアップは 1 つ', async () => {
   const { dir, vault, root, backup } = await setup();
@@ -549,7 +563,13 @@ test('deleteTasks: 離れた 3 ブロックをサブ項目ごと 1 回で消し�
     // 間の空行・小見出し・地の文・どのブロックにも入らないインデント行は残る
     const l = after.split('\n');
     const h = l.indexOf(KEEP[1]);
-    assert.deepEqual(l.slice(h - 1, h + 4), [KEEP[0], KEEP[1], '- [ ] 小見出しの下のタスク [due:: 2026-11-30]', KEEP[2], KEEP[3]]);
+    assert.deepEqual(l.slice(h - 1, h + 4), [
+      KEEP[0],
+      KEEP[1],
+      '- [ ] 小見出しの下のタスク [due:: 2026-11-30]',
+      KEEP[2],
+      KEEP[3],
+    ]);
     assert.deepEqual(l[h + 4], '');
     assert.deepEqual(l[h + 5], '## Habits');
     assert.deepEqual((await listDir(backup)).length, 1);
@@ -565,7 +585,9 @@ test('deleteTasks: 隣り合ったブロック・空行と小見出しを挟ん�
   try {
     const path = `${root}/daily_note/2026-11-28.md`;
     const lines = (await readText(path)).split('\n');
-    const adj = ['- [ ] 週次レビューの準備', '- [ ] 本を読む', '- [ ] 存在しないリンクのタスク'].map((p) => ref(lines, p));
+    const adj = ['- [ ] 週次レビューの準備', '- [ ] 本を読む', '- [ ] 存在しないリンクのタスク'].map((p) =>
+      ref(lines, p),
+    );
     await vault.deleteTasks('2026-11-28', adj);
     const l1 = (await readText(path)).split('\n');
     assert.deepEqual(l1, without(lines, adj.map(spanOf)));
@@ -649,7 +671,10 @@ test('deleteTasks: 末尾改行の無いファイルで最後の 2 ブロック�
     const all = rest.filter((x) => x.startsWith('- [')).map((x) => ref(rest, x));
     await vault.deleteTasks('2026-11-28', all);
     const empty = await readText(path);
-    assert.deepEqual(empty.split('\n').some((x) => x.startsWith('- [')), false);
+    assert.deepEqual(
+      empty.split('\n').some((x) => x.startsWith('- [')),
+      false,
+    );
     assert.deepEqual(empty.endsWith(KEEP[3]), true);
   } finally {
     await removeDir(dir);

@@ -43,7 +43,13 @@
   --scroll-thumb: #3d4a68;
   --row-h: 36px;
   --header-h: 92px;
-  font-family: system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'Hiragino Sans',
+    'Noto Sans JP',
+    sans-serif;
   font-size: 14px;
   color: var(--text);
   scrollbar-color: var(--scroll-thumb) var(--bg);

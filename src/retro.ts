@@ -181,7 +181,7 @@ export const parseRetro = (name: string, text: string): RetroFile => {
 
   let sub: string | null = null;
   let inCode = false;
-  for (let i = head + 1; i < end; ) {
+  for (let i = head + 1; i < end;) {
     const line = lines[i];
     if (!inCode) {
       const sm = line.match(SUBSECTION_RE);

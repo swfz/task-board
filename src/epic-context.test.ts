@@ -32,7 +32,10 @@ test('parseEpic: 読めない log は logRaw に残し、ログの追加・削�
   try {
     const store = new EpicContextStore(dir);
     await mkdir(store.dir, { recursive: true });
-    await writeText(store.path('eeeeeeeeeee2'), '---\nid: eeeeeeeeeee2\nkind: epic\nname: "A"\nlog: [broken\n---\n本文');
+    await writeText(
+      store.path('eeeeeeeeeee2'),
+      '---\nid: eeeeeeeeeee2\nkind: epic\nname: "A"\nlog: [broken\n---\n本文',
+    );
     const c = await store.get('eeeeeeeeeee2');
     assert.equal(c?.logRaw, '[broken');
     await assert.rejects(store.addLog('eeeeeeeeeee2', newLogEntry('2026-12-01', 'x')), LogFormatError);
@@ -76,7 +79,10 @@ test('EpicContextStore.list: 同じ名前のファイルが複数あれば先に
     await store.write({ ...base, id: 'eeeeeeeeeee2', name: 'A', created: '2026-12-02T00:00:00.000Z' });
     await store.write({ ...base, id: 'eeeeeeeeeee1', name: 'A', created: '2026-12-01T00:00:00.000Z' });
     await store.write({ ...base, id: 'eeeeeeeeeee3', name: 'B', created: '2026-12-01T00:00:00.000Z' });
-    assert.deepEqual((await store.list()).map((c) => c.id), ['eeeeeeeeeee1', 'eeeeeeeeeee3']);
+    assert.deepEqual(
+      (await store.list()).map((c) => c.id),
+      ['eeeeeeeeeee1', 'eeeeeeeeeee3'],
+    );
   } finally {
     await removeDir(dir);
   }
@@ -151,16 +157,28 @@ test('Board: エピックのコンテキストの以前の名前を、進み具�
     const path = join(f.vault, 'daily_note', '2026-11-28.md');
     await writeText(path, (await readText(path)).replace('本を読む [[読書メモ]]', '本を読む [[読書メモ]] [epic:: 新]'));
     const done = await readText(join(f.vault, 'daily_note', '2026-11-27.md'));
-    await writeText(join(f.vault, 'daily_note', '2026-11-27.md'), done.replace('\n## Habits', '- [x] 前の名前で完了 [epic:: 旧]\n\n## Habits'));
+    await writeText(
+      join(f.vault, 'daily_note', '2026-11-27.md'),
+      done.replace('\n## Habits', '- [x] 前の名前で完了 [epic:: 旧]\n\n## Habits'),
+    );
     await board.refresh();
     const before = await board.epics('2026-11-28');
-    assert.deepEqual(before.map((e) => [e.name, e.total, e.done]).sort(), [['新', 1, 0], ['旧', 1, 1]]);
+    assert.deepEqual(before.map((e) => [e.name, e.total, e.done]).sort(), [
+      ['新', 1, 0],
+      ['旧', 1, 1],
+    ]);
 
     await epicStore.rename('旧', '新');
     const s = await board.refresh();
-    assert.deepEqual(s.epicContexts.map((c) => [c.name, c.aliases]), [['新', ['旧']]]);
+    assert.deepEqual(
+      s.epicContexts.map((c) => [c.name, c.aliases]),
+      [['新', ['旧']]],
+    );
     const after = await board.epics('2026-11-28');
-    assert.deepEqual(after.map((e) => [e.name, e.total, e.done]), [['新', 2, 1]]);
+    assert.deepEqual(
+      after.map((e) => [e.name, e.total, e.done]),
+      [['新', 2, 1]],
+    );
   } finally {
     await removeDir(f.dir);
   }

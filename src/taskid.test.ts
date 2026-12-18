@@ -55,7 +55,10 @@ test('takenTaskIds: 全デイリーノートとコンテキストの taskId を�
     const gen = await taskIdGenerator({ vault, store });
     const ids = Array.from({ length: 50 }, gen);
     assert.equal(new Set(ids).size, 50);
-    assert.equal(ids.some((id) => taken.has(id)), false);
+    assert.equal(
+      ids.some((id) => taken.has(id)),
+      false,
+    );
   } finally {
     await removeDir(f.dir);
   }

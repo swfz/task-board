@@ -70,7 +70,11 @@ test('mergeState: 変わったものだけ新しい参照になり、他の項�
       { id: 'b', text: 'タスクB（変更）' },
       { id: 'c', text: '新しいタスク' },
     ],
-    contexts: { c1: { id: 'c1', body: '本文1' }, c2: { id: 'c2', body: '本文2（変更）' }, c3: { id: 'c3', body: '新規' } },
+    contexts: {
+      c1: { id: 'c1', body: '本文1' },
+      c2: { id: 'c2', body: '本文2（変更）' },
+      c3: { id: 'c3', body: '新規' },
+    },
     orphans: [],
     duplicateIds: [],
     done: { days: [] },
@@ -133,8 +137,14 @@ test('eventText: added は状態と期限（あれば）', () => {
 });
 
 test('eventText: due_changed は設定・削除・変更で文言が変わる', () => {
-  assert.equal(eventText({ date: '2026-12-01', type: 'due_changed', from: null, to: '2026-12-05' }), '期限を設定: 2026-12-05');
-  assert.equal(eventText({ date: '2026-12-01', type: 'due_changed', from: '2026-12-05', to: null }), '期限を削除（2026-12-05）');
+  assert.equal(
+    eventText({ date: '2026-12-01', type: 'due_changed', from: null, to: '2026-12-05' }),
+    '期限を設定: 2026-12-05',
+  );
+  assert.equal(
+    eventText({ date: '2026-12-01', type: 'due_changed', from: '2026-12-05', to: null }),
+    '期限を削除（2026-12-05）',
+  );
   assert.equal(
     eventText({ date: '2026-12-01', type: 'due_changed', from: '2026-12-05', to: '2026-12-08' }),
     '期限を変更: 2026-12-05 → 2026-12-08',

@@ -23,7 +23,11 @@ export declare const doneSummary: (days: DoneDay[] | null | undefined) => {
   days: number;
   best: DoneDay | null;
 };
-export declare const weeklyAverages: (weeks: DoneWeek[] | null | undefined) => { done: number; added: number; weeks: number };
+export declare const weeklyAverages: (weeks: DoneWeek[] | null | undefined) => {
+  done: number;
+  added: number;
+  weeks: number;
+};
 export declare const openTrend: (
   weeks: DoneWeek[] | null | undefined,
 ) => { lo: number; hi: number; first: number; last: number } | null;
