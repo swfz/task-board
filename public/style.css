@@ -782,6 +782,17 @@ button.dh-key.off {
 .add-form input[type='date'] {
   flex: 0 0 140px;
 }
+.add-form button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* エピックの詳細の追加フォーム。作業ログの記録と同じ 30px の固定の高さ */
+.epic-add-form {
+  height: 30px;
+  margin-bottom: 6px;
+  padding: 0;
+  border-bottom: none;
+}
 .group-title {
   display: flex;
   justify-content: space-between;

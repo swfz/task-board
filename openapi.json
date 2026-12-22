@@ -365,7 +365,7 @@
     "/api/task/add": {
       "post": {
         "summary": "表示中のノートの Todo にタスクを追加する",
-        "description": "表示中のノート（date）の ## Todo の末尾に `- [ ] <body> [due:: <due>] [id:: <新しい ID>]` を足す。行の ID はサーバーが採番する。冪等ではない（同じ内容で 2 回呼ぶと 2 行できる）。応答は新しい状態で、追加した行は tasks のうち呼ぶ前に無かった taskId の行。",
+        "description": "表示中のノート（date）の ## Todo の末尾に `- [ ] <body> [epic:: <epic>] [due:: <due>] [id:: <新しい ID>]` を足す（epic・due は渡したときだけ）。行の ID はサーバーが採番する。冪等ではない（同じ内容で 2 回呼ぶと 2 行できる）。応答は新しい状態で、追加した行は tasks のうち呼ぶ前に無かった taskId の行。",
         "requestBody": {
           "required": true,
           "content": {
@@ -379,8 +379,15 @@
                     "format": "date",
                     "description": "表示中のノートの日付（GET /api/state の note.date）"
                   },
-                  "body": { "type": "string", "description": "タスクの本文。改行・[due::・[id:: は書けない（400）" },
-                  "due": { "type": ["string", "null"], "format": "date", "description": "期限（YYYY-MM-DD）。任意" }
+                  "body": {
+                    "type": "string",
+                    "description": "タスクの本文。改行・[due::・[id::・[epic:: は書けない（400）"
+                  },
+                  "due": { "type": ["string", "null"], "format": "date", "description": "期限（YYYY-MM-DD）。任意" },
+                  "epic": {
+                    "type": ["string", "null"],
+                    "description": "エピック名。任意。[ ] と改行は使えず、80 文字まで（400）"
+                  }
                 }
               }
             }

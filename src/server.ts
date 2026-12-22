@@ -525,10 +525,12 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
       if (!DATE_RE.test(date)) throw new HttpError(400, 'date が不正です');
       const text = str(body.body, 'body');
       const due = dueValue(body.due);
-      newTaskLine(text, due);
+      const epic = body.epic === null || body.epic === undefined ? null : str(body.epic, 'epic');
+      // 入力の検証はキューに入る前に行う（400）
+      newTaskLine(text, due, undefined, epic);
       return json(
         await mutate(async () => {
-          const line = newTaskLine(text, due, (await idGenerator())());
+          const line = newTaskLine(text, due, (await idGenerator())(), epic);
           await vault.insertTask(date, line);
         }),
       );
