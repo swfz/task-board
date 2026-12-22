@@ -1473,7 +1473,7 @@ select {
   border-color: var(--border);
 }
 
-/* 一覧の表示切り替え（ノート順 / 期限別）。高さ固定 */
+/* 一覧の表示切り替え（ノート順 / 期限別 / エピック別 / カンバン）。高さ固定 */
 .view-switch {
   display: flex;
   gap: 4px;
@@ -2994,4 +2994,228 @@ button.epic-title-name:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---- カンバン ----
+   列の領域は高さ固定で、列の幅は最小 156px（ウィンドウ幅 1600px の既定の一覧に 4 列が収まる幅）。足りなければ領域だけを横にスクロールし、カードが多い列はその中を縦にスクロールする。
+   カードを動かしても列の位置・大きさと、下の「未紐付けのコンテキスト」・詳細ペインは動かない */
+.kanban {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(156px, 1fr));
+  gap: 8px;
+  height: max(320px, calc(100vh - var(--header-h) - 260px));
+  margin-top: 8px;
+  padding: 0 12px 8px;
+  overflow-x: scroll;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.kcol {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+/* 縦長の画面では一覧ペインが低いので、列の領域も低くする */
+@media (orientation: portrait) {
+  .kanban {
+    height: 320px;
+  }
+}
+/* 一覧が狭いとき（最小幅 360px・スマホ幅）も、表示の切り替えのボタンを詰める */
+@container task-list (max-width: 479px) {
+  .view-switch {
+    gap: 3px;
+  }
+  .view-switch button {
+    padding: 0 5px;
+    font-size: 12px;
+  }
+  .view-switch select.added-filter {
+    margin-left: 0;
+  }
+}
+@container task-list (max-width: 339px) {
+  .view-switch button {
+    padding: 0 3px;
+    font-size: 11px;
+  }
+}
+/* ボタンが 1 行に収まらない幅では、折り返さず行の中を横にスクロールする（高さは変えない） */
+@container task-list (max-width: 479px) {
+  .view-switch {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+/* 落とす先の枠。列に重ねるだけで、中身は動かさない */
+.kcol::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.kcol.drop::after {
+  visibility: visible;
+}
+.kcol-title {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  height: 30px;
+  padding: 8px 10px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.kcol-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  padding: 2px 0 6px 6px;
+}
+.kcard {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding: 6px 8px 6px 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 6px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.kcard:hover {
+  background: var(--hover);
+}
+.kcard.added-today {
+  border-left-color: var(--link);
+}
+.kcard.selected {
+  background: var(--accent-weak);
+  border-left-color: var(--accent);
+}
+.kcard.dragging {
+  opacity: 0.4;
+}
+.kcard-grip {
+  flex: 0 0 12px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 12px;
+  letter-spacing: -3px;
+  color: var(--muted);
+  touch-action: none;
+}
+.kcard-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.kcard-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.kcard.done .kcard-body {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--border-strong);
+}
+.kcard-mark {
+  color: var(--warn);
+  font-size: 11px;
+}
+.kcard-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.kcard-meta .tags {
+  max-width: 100%;
+}
+.kcard-due {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.kcard-due.overdue {
+  color: var(--accent-text);
+}
+.kcard-due.near {
+  color: var(--near);
+}
+.kcard-due.soon {
+  color: var(--warn);
+}
+/* ドラッグ中にポインタに付いて動く札。位置は JS が transform で動かす */
+.kanban-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  max-width: 220px;
+  padding: 4px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px var(--shadow);
+  pointer-events: none;
+  visibility: hidden;
+}
+.kanban-ghost.show {
+  visibility: visible;
+}
+/* 詳細の状態の切り替え。右の「今は …」は無いときも枠を取り、行の高さを変えない */
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin: 4px 0;
+}
+.status-switch {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+.status-switch button {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.status-switch button.active {
+  background: var(--accent-weak);
+  border-color: var(--accent);
+}
+.status-other {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

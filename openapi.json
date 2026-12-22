@@ -543,6 +543,39 @@
         }
       }
     },
+    "/api/task/status": {
+      "post": {
+        "summary": "状態を変える（未着手・進行中・返事待ち・完了）",
+        "description": "チェックボックスの括弧の中の 1 文字だけを書き換える。行のほかの部分とサブ項目は変えない。列に無い記号は 400、行が一致しなければ 409",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  { "$ref": "#/components/schemas/LineTarget" },
+                  {
+                    "type": "object",
+                    "required": ["status"],
+                    "properties": {
+                      "status": {
+                        "enum": [" ", "/", ">", "x"],
+                        "description": "' ' 未着手 / '/' 進行中 / '>' 返事待ち / 'x' 完了"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/State" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/task/body": {
       "post": {
         "summary": "タスクの本文を書き換える（行に ID が無ければ付ける）",
@@ -1077,7 +1110,7 @@
           "raw": { "type": "string", "description": "行の全文" },
           "status": {
             "type": "string",
-            "description": "チェックボックスの中身（' ' 未完了 / 'x' 完了 / '/' 途中 / '-' 取り消しなど）"
+            "description": "チェックボックスの中身（' ' 未着手 / '/' 進行中 / '>' 返事待ち / 'x' 完了 / '-' 取り消しなど）"
           },
           "checked": { "type": "boolean" },
           "body": { "type": "string", "description": "表示用の本文（期限・ID・エピックを除く）" },

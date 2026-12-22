@@ -1,5 +1,7 @@
 // ポーリング結果のマージと作業の時系列の表示（public/app.js から使う。型は state.d.ts、テストは src/state.test.ts）
 
+import { CANCELED, COLUMNS } from './kanban.js';
+
 // Obsidian の [[target|alias]] を表示用の文字列にする
 export const wikiText = (s) => s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_, t, a) => a ?? t.split('/').pop());
 
@@ -30,7 +32,12 @@ export const mergeState = (prev, next) => {
 
 // ---- 作業の時系列 ----
 
-export const STATUS_LABEL = { ' ': '未着手', '/': '進行中', x: '完了', X: '完了', '-': '取り消し' };
+// 列の記号と名前は kanban.js の表に合わせる
+export const STATUS_LABEL = {
+  ...Object.fromEntries(COLUMNS.map((c) => [c.status, c.label])),
+  X: '完了',
+  [CANCELED]: '取り消し',
+};
 export const statusLabel = (c) => STATUS_LABEL[c] ?? `[${c}]`;
 
 export const eventText = (e) => {

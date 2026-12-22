@@ -2,6 +2,7 @@
 // パース規則は bin/carry-todos（Ruby）の todo_range / todo_blocks に合わせている。
 // lines は `\r` を除いた行（eol.ts の splitLines / parseLines）を受け取る。CRLF のノートも LF と同じに読める。
 
+import { isColumnStatus } from '../public/kanban.js';
 import { hasLineBreak } from './eol.ts';
 
 export const TODO_HEADING = '## Todo';
@@ -185,6 +186,13 @@ const assertSingleLine = (s: string, label: string): void => {
 export const toggleLine = (line: string, checked: boolean): string => {
   if (!CHECKBOX_RE.test(line)) throw new InvalidInputError('チェックボックス行ではありません');
   return line.replace(/^- \[.\]/, checked ? '- [x]' : '- [ ]');
+};
+
+/** 状態（括弧の中の 1 文字）だけを書き換えた行。設定できるのはカンバンの列の記号だけ */
+export const setStatusLine = (line: string, status: string): string => {
+  if (!isColumnStatus(status)) throw new InvalidInputError('status が不正です');
+  if (!CHECKBOX_RE.test(line)) throw new InvalidInputError('チェックボックス行ではありません');
+  return `- [${status}]${line.slice('- [ ]'.length)}`;
 };
 
 /** 本文の入力に期限・ID の欄を書かせない（それぞれ専用の欄・自動採番で扱う） */

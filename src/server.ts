@@ -34,6 +34,7 @@ import {
   normalizeKey,
   setDueLine,
   setEpicLine,
+  setStatusLine,
   taskIdOf,
   toggleLine,
   withTaskId,
@@ -68,6 +69,7 @@ const STATIC: Record<string, string> = {
   '/calendar.js': 'calendar.js',
   '/layout.js': 'layout.js',
   '/state.js': 'state.js',
+  '/kanban.js': 'kanban.js',
   '/epic-timeline.js': 'epic-timeline.js',
   '/style.css': 'style.css',
   '/favicon.svg': 'favicon.svg',
@@ -417,6 +419,11 @@ const handlePost = async (path: string, body: Record<string, unknown>): Promise<
     case '/api/task/toggle': {
       const t = lineTarget(body);
       const next = toggleLine(t.original, body.checked === true);
+      return json(await mutate(() => vault.replaceLine(t.date, t.line, t.original, next)));
+    }
+    case '/api/task/status': {
+      const t = lineTarget(body);
+      const next = setStatusLine(t.original, str(body.status, 'status'));
       return json(await mutate(() => vault.replaceLine(t.date, t.line, t.original, next)));
     }
     case '/api/task/body': {

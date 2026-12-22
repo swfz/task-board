@@ -17,6 +17,7 @@ import {
   taskIdOf,
   todoBlocks,
   todoRange,
+  setStatusLine,
   toggleLine,
   withTaskId,
 } from './todo.ts';
@@ -82,6 +83,13 @@ test('parseTask: 期限・リンク・タグ・blockid を取り出す', () => {
   assert.deepEqual(parseTask('- [/] doing').status, '/');
   assert.deepEqual(parseTask('- [/] doing').checked, false);
   assert.deepEqual(parseTask('- [X] done').checked, true);
+});
+
+test('setStatusLine: 括弧の中の 1 文字だけを変える。列に無い記号は受け付けない', () => {
+  const rest = ' a [epic:: E] [due:: 2026-01-01] [id:: 7x2uwq] ^id  ';
+  for (const s of [' ', '/', '>', 'x']) assert.equal(setStatusLine(`- [?]${rest}`, s), `- [${s}]${rest}`);
+  for (const s of ['', '-', 'X', '?', 'xx', '\n']) assert.throws(() => setStatusLine('- [ ] a', s), InvalidInputError);
+  assert.throws(() => setStatusLine('普通の行', '/'), InvalidInputError);
 });
 
 test('toggleLine: チェック状態だけを変える', () => {

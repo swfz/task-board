@@ -122,6 +122,7 @@ test('mergeState: epicContexts が無い state は空配列になる', () => {
 test('statusLabel: 既知の記号は日本語、未知の記号は [c]', () => {
   assert.equal(statusLabel(' '), '未着手');
   assert.equal(statusLabel('/'), '進行中');
+  assert.equal(statusLabel('>'), '返事待ち');
   assert.equal(statusLabel('x'), '完了');
   assert.equal(statusLabel('X'), '完了');
   assert.equal(statusLabel('-'), '取り消し');
