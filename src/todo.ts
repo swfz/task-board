@@ -358,14 +358,14 @@ export const editTagsLine = (line: string, add: string[], remove: string[], newI
   return newId ? withTaskId(out, newId) : out;
 };
 
-/** 新規 Todo 行を組み立てる。id があれば `[due:: ]` の後ろに付ける */
-export const newTaskLine = (body: string, due: string | null, id?: string): string => {
+/** 新規 Todo 行を組み立てる。並びは「本文 [epic:: ] [due:: ] [id:: ]」（epic・due・id は任意） */
+export const newTaskLine = (body: string, due: string | null, id?: string, epic: string | null = null): string => {
   assertSingleLine(body, '本文');
   const b = body.trim();
   if (!b) throw new InvalidInputError('本文が空です');
   assertNoFields(b);
   if (due !== null && !DATE_RE.test(due)) throw new InvalidInputError('期限は YYYY-MM-DD で指定してください');
-  const line = due ? `- [ ] ${b} [due:: ${due}]` : `- [ ] ${b}`;
+  const line = setEpicLine(due ? `- [ ] ${b} [due:: ${due}]` : `- [ ] ${b}`, epic);
   return id ? `${line} [id:: ${id}]` : line;
 };
 

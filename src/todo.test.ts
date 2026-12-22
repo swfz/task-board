@@ -207,6 +207,17 @@ test('newTaskLine: id を due の後ろに付ける。本文に [id:: を含め�
   assert.throws(() => newTaskLine('a [id:: k7m2qx]', null), InvalidInputError);
 });
 
+test('newTaskLine: epic は本文・タグの後ろ（due・id の手前）に付ける。空なら付けず、使えない名前は受け付けない', () => {
+  assert.equal(
+    newTaskLine('a #t', '2026-12-01', 'k7m2qx', ' DB  移行 '),
+    '- [ ] a #t [epic:: DB 移行] [due:: 2026-12-01] [id:: k7m2qx]',
+  );
+  assert.equal(newTaskLine('a', null, undefined, 'X'), '- [ ] a [epic:: X]');
+  assert.equal(newTaskLine('a', null, 'k7m2qx', ' '), '- [ ] a [id:: k7m2qx]');
+  assert.throws(() => newTaskLine('a', null, undefined, 'x]y'), InvalidInputError);
+  assert.throws(() => newTaskLine('a [epic:: X]', null, undefined, 'X'), InvalidInputError);
+});
+
 test('editTagsLine: 追加は本文の末尾（[due:: ]・[id:: ]・^blockid の前）に入れる', () => {
   assert.equal(editTagsLine('- [ ] a', ['t'], []), '- [ ] a #t');
   assert.equal(editTagsLine('- [ ] a   ', ['t'], []), '- [ ] a #t');

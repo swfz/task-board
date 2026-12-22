@@ -1212,26 +1212,27 @@ const DueSummaryBar = ({ tasks, today, done, filter, onToggleFilter, added, adde
     ${historyOpen ? html`<${DoneHistory} done=${done} onClose=${closeHistory} />` : null}`;
 };
 
-const AddForm = ({ actions, disabled }) => {
+/** タスクの追加フォーム。epic を渡すと、そのエピックの付いたタスクを足す（エピックの詳細で使う） */
+const AddForm = ({ actions, disabled, epic = null, label = '新しい Todo' }) => {
   const [text, setText] = useState('');
   const [due, setDue] = useState('');
   const submit = async (e) => {
     e.preventDefault();
     if (!text.trim()) return;
-    if (await actions.add(text, due || null)) {
+    if (await actions.add(text, due || null, epic)) {
       setText('');
       setDue('');
     }
   };
-  return html`<form class="add-form" onSubmit=${submit}>
+  return html`<form class=${`add-form${epic ? ' epic-add-form' : ''}`} data-add-form onSubmit=${submit}>
     <input
       type="text"
-      placeholder="新しい Todo"
-      aria-label="新しい Todo"
+      placeholder=${label}
+      aria-label=${label}
       value=${text}
       onInput=${(e) => setText(e.currentTarget.value)}
     />
-    <input type="date" aria-label="新しい Todo の期限" value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
+    <input type="date" aria-label=${`${label}の期限`} value=${due} onInput=${(e) => setDue(e.currentTarget.value)} />
     <button class="primary" type="submit" disabled=${disabled || !text.trim()}>追加</button>
   </form>`;
 };
@@ -2399,6 +2400,7 @@ const EpicDetail = ({
   context,
   contexts,
   actions,
+  addDisabled,
   onPeek,
 }) => {
   const [ctxDirty, setCtxDirty] = useState(false);
@@ -2484,6 +2486,13 @@ const EpicDetail = ({
     </div>
 
     <h2>未完了（表示中のノート） <span class="meta">${open.length}</span></h2>
+    <${AddForm}
+      key=${name}
+      actions=${actions}
+      disabled=${addDisabled}
+      epic=${name}
+      label="このエピックの新しいタスク"
+    />
     ${
       open.length === 0
         ? html`<div class="meta">なし</div>`
@@ -3947,9 +3956,9 @@ const App = () => {
         );
         return !!next;
       },
-      add: async (body, due) => {
+      add: async (body, due, epic = null) => {
         const next = await run(
-          () => api.post('/api/task/add', { date: stateRef.current.note.date, body, due }),
+          () => api.post('/api/task/add', { date: stateRef.current.note.date, body, due, epic }),
           '追加しました',
         );
         return !!next;
@@ -4786,6 +4795,7 @@ const App = () => {
                       context=${epicContextByName.get(selected.id) ?? null}
                       contexts=${state?.contexts}
                       actions=${actions}
+                      addDisabled=${busy || !note}
                       onPeek=${openPeek}
                     />
                   </div>

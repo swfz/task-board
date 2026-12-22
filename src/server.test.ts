@@ -326,3 +326,22 @@ test('server: /api/task/status は状態の 1 文字だけを書き換える。�
   const stale = await post('/api/task/status', { ...target, original: `${row.raw} 古い`, status: '/' });
   assert.equal(stale.status, 409);
 });
+
+test('server: /api/task/add は epic を渡すとエピックの付いた行を足す。使えない名前は 400 で何も書かない', async () => {
+  const s = await state();
+  const base = { date: s.note.date, body: 'エピックの小タスク', due: '2026-12-10' };
+  for (const epic of ['a]b', 1]) assert.equal((await post('/api/task/add', { ...base, epic })).status, 400);
+  assert.equal((await state()).tasks.length, s.tasks.length);
+  const r = await post('/api/task/add', { ...base, epic: '小タスクの親' });
+  assert.equal(r.status, 200);
+  const added = r.json.tasks.filter((t: { epic: string | null }) => t.epic === '小タスクの親');
+  assert.equal(added.length, 1);
+  assert.equal(
+    added[0].raw,
+    `- [ ] エピックの小タスク [epic:: 小タスクの親] [due:: 2026-12-10] [id:: ${added[0].taskId}]`,
+  );
+  // epic が無ければ今までどおり
+  const plain = await post('/api/task/add', { date: s.note.date, body: 'エピック無しの追加' });
+  assert.equal(plain.status, 200);
+  assert.equal(plain.json.tasks.find((t: { body: string }) => t.body === 'エピック無しの追加').epic, null);
+});
