@@ -1490,6 +1490,189 @@ select {
   border-color: var(--accent);
 }
 
+/* 期限のカレンダー。マスの高さは固定し、月の移動・件数の増減で下の一覧を動かさない。
+   一覧が狭いときはタスク名の代わりに未完了の件数を出す（末尾の @container） */
+.calendar {
+  padding: 8px 12px 0;
+}
+.cal-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+}
+.cal-nav button {
+  height: 28px;
+}
+/* 表示の外の未完了の件数は後から変わるので、幅を固定する */
+.cal-nav .cal-move {
+  width: 52px;
+  padding: 0;
+  white-space: nowrap;
+}
+.cal-out {
+  margin: 0 4px;
+  font-size: 11px;
+  color: var(--warn);
+}
+.cal-month {
+  width: 96px;
+  text-align: center;
+  white-space: nowrap;
+}
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.cal-week {
+  height: 22px;
+  line-height: 22px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--muted);
+}
+.cal-week .sun,
+.cal-day.sun .cal-date {
+  color: var(--danger);
+}
+.cal-week .sat,
+.cal-day.sat .cal-date {
+  color: var(--link);
+}
+.cal-day {
+  position: relative;
+  height: 90px;
+  padding: 2px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  margin: 0 -1px -1px 0;
+  cursor: pointer;
+}
+.cal-day:hover {
+  background: var(--hover);
+}
+.cal-day.out {
+  background: var(--bg);
+}
+.cal-day.out .cal-num,
+.cal-day.out .cal-tasks {
+  opacity: 0.6;
+}
+.cal-day.active {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.cal-date {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 20px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+}
+.cal-num {
+  flex: none;
+  min-width: 20px;
+  line-height: 18px;
+  text-align: center;
+  border-radius: 9px;
+}
+.cal-day.today .cal-num {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+.cal-holiday {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 10px;
+}
+.cal-count {
+  display: none;
+}
+.cal-task {
+  display: block;
+  width: 100%;
+  height: 19px;
+  margin-top: 2px;
+  padding: 0 4px;
+  overflow: hidden;
+  border: 0;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 2px;
+  background: var(--code-bg);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 19px;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* 共通の button:hover の枠線の色で上書きされないよう、詳細度を上げる */
+.cal-grid button.cal-task.overdue:not(:disabled) {
+  border-left-color: var(--accent-text);
+}
+.cal-grid button.cal-task.near:not(:disabled) {
+  border-left-color: var(--near);
+}
+.cal-grid button.cal-task.soon:not(:disabled) {
+  border-left-color: var(--warn);
+}
+.cal-task.closed {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.cal-task.selected {
+  background: var(--accent-weak);
+}
+.cal-rest {
+  display: block;
+  margin-top: 2px;
+  padding-left: 7px;
+  font-size: 11px;
+  line-height: 19px;
+  color: var(--muted);
+}
+@container task-list (max-width: 519px) {
+  /* 切り替えボタンが 4 つになったので、最小幅でも 1 行に収まるよう詰める */
+  .view-switch {
+    gap: 2px;
+  }
+  .view-switch button {
+    padding: 0 5px;
+    font-size: 12px;
+  }
+  .cal-day {
+    height: 46px;
+  }
+  .cal-tasks,
+  .cal-holiday {
+    display: none;
+  }
+  .cal-count {
+    display: block;
+    height: 20px;
+    line-height: 20px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+  .cal-count.overdue {
+    color: var(--accent-text);
+  }
+  .cal-count.near {
+    color: var(--near);
+  }
+  .cal-count.soon {
+    color: var(--warn);
+  }
+}
+
 /* 詳細ペイン: 行の位置と ID。「ID をコピー」は ID のある行だけに出すので、行の高さを固定して ID の有無で下を動かさない */
 .line-meta {
   display: flex;
@@ -2843,7 +3026,7 @@ button.epic-title-name:hover {
     height: 320px;
   }
 }
-/* 一覧が狭いとき（最小幅 360px・スマホ幅）も、表示の切り替えの 4 つのボタンが 1 行に収まるよう詰める */
+/* 一覧が狭いとき（最小幅 360px・スマホ幅）も、表示の切り替えのボタンを詰める */
 @container task-list (max-width: 479px) {
   .view-switch {
     gap: 3px;
@@ -2860,6 +3043,13 @@ button.epic-title-name:hover {
   .view-switch button {
     padding: 0 3px;
     font-size: 11px;
+  }
+}
+/* ボタンが 1 行に収まらない幅では、折り返さず行の中を横にスクロールする（高さは変えない） */
+@container task-list (max-width: 479px) {
+  .view-switch {
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 }
 /* 落とす先の枠。列に重ねるだけで、中身は動かさない */
