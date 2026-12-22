@@ -1005,10 +1005,8 @@ details.group[open] > summary .group-title > span:first-child::before {
   .main.custom {
     --pane-h: calc(100dvh - var(--header-h) - 48px);
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows:
-      clamp(120px, calc(var(--pane-h) * var(--list-r, 0.4762)), calc(var(--pane-h) - 160px))
-      16px
-      minmax(0, 1fr);
+    --list-h: clamp(120px, calc(var(--pane-h) * var(--list-r, 0.4762)), calc(var(--pane-h) - 160px));
+    grid-template-rows: var(--list-h) 16px minmax(0, 1fr);
     gap: 0;
     height: calc(100dvh - var(--header-h));
     align-items: stretch;
@@ -3020,10 +3018,11 @@ button.epic-title-name:hover {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-/* 縦長の画面では一覧ペインが低いので、列の領域も低くする */
+/* 縦長の画面では、列の領域を一覧ペインの下端まで伸ばす（仕切りで高さを変えると一緒に伸び縮みする）。
+   170px は一覧ペインの上端から列までの行（件数・追加・表示の切り替え・ID）と下の余白の分 */
 @media (orientation: portrait) {
   .kanban {
-    height: 320px;
+    height: max(240px, calc(var(--list-h) - 170px));
   }
 }
 /* 一覧が狭いとき（最小幅 360px・スマホ幅）も、表示の切り替えのボタンを詰める */
