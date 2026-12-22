@@ -38,6 +38,7 @@ import {
   openCount,
   toggleDueFilter,
 } from './due.js';
+import { buildCalendar, calendarDates, defaultDay, monthOf, shiftMonth } from './calendar.js';
 import { doneSummary, lineSegments, linePoints, openTrend, weeklyAverages, weeklyTotals } from './done.js';
 import { clampListWidth, GUTTER, listBounds, MAIN_PAD } from './layout.js';
 import {
@@ -63,12 +64,13 @@ const GROUPS = [
   { id: 'none', label: '期限なし' },
 ];
 
-// 一覧の表示（ノート順 / 期限別 / エピック別）。localStorage が使えない環境では既定のノート順で動く
+// 一覧の表示（ノート順 / 期限別 / エピック別 / カレンダー）。localStorage が使えない環境では既定のノート順で動く
 const VIEW_KEY = 'taskBoard.view';
 const VIEWS = [
   { id: 'note', label: 'ノート順' },
   { id: 'due', label: '期限別' },
   { id: 'epic', label: 'エピック別' },
+  { id: 'calendar', label: 'カレンダー' },
 ];
 const loadView = () => {
   try {
@@ -762,6 +764,98 @@ const Group = ({ title, cls, tasks, state, pickedSet, tagLine, actions, added })
           )
     }
   </section>`;
+
+const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
+/** カレンダーのタスクの色。行の期限の色（DueCell）と同じ区切り */
+const dueTone = (t, today) => {
+  if (t.checked || t.status === '-') return 'closed';
+  if (t.group === 'overdue') return 'overdue';
+  if (t.group === 'week') return isNearDue(t.due, today) ? 'near' : 'soon';
+  return '';
+};
+
+/**
+ * 期限のカレンダー（月のマス目）。日を押すと下にその日のタスクを出し、マスの中のタスクを押すと詳細も開く。
+ * マスの高さと週の数は固定（月の移動やポーリングで下を動かさない）。一覧が狭いときは CSS でタスク名を件数に替える
+ */
+class CalendarGrid extends Pure {
+  render({ calendar, month, today, day, pickedSet, actions, onMonth, onDay }) {
+    const move = (n, label, count) => {
+      const where = n < 0 ? '前' : '後';
+      return html`<button
+        type="button"
+        class="cal-move"
+        data-cal-move=${n}
+        aria-label=${`${label}${count ? `（この表示より${where}に未完了 ${count} 件）` : ''}`}
+        title=${`${label}${count ? `\nこの表示より${where}の期限の未完了が ${count} 件` : ''}`}
+        onClick=${() => onMonth(shiftMonth(month, n))}
+      >
+        ${n < 0 ? '‹' : ''}<span class="cal-out">${count || ''}</span>${n > 0 ? '›' : ''}
+      </button>`;
+    };
+    return html`<section class="calendar" data-calendar=${month}>
+      <div class="cal-nav">
+        ${move(-1, '前の月', calendar.before)}
+        <strong class="cal-month" data-cal-month aria-live="polite">${+month.slice(0, 4)}年${+month.slice(5)}月</strong>
+        ${move(1, '次の月', calendar.after)}
+        <button type="button" data-cal-today onClick=${() => onMonth(monthOf(today))}>今日</button>
+      </div>
+      <div class="cal-grid cal-week" aria-hidden="true">
+        ${WEEKDAYS.map((w, i) => html`<span key=${w} class=${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}>${w}</span>`)}
+      </div>
+      <div class="cal-grid">
+        ${calendar.days.map((d) => {
+          const cls = [
+            'cal-day',
+            d.inMonth ? '' : 'out',
+            d.isToday ? 'today' : '',
+            d.date === day ? 'active' : '',
+            d.holiday || d.weekday === 0 ? 'sun' : d.weekday === 6 ? 'sat' : '',
+          ];
+          const first = d.shown[0];
+          return html`<div
+            key=${d.date}
+            class=${cls.filter(Boolean).join(' ')}
+            data-cal-day=${d.date}
+            title=${d.holiday ?? ''}
+            onClick=${() => onDay(d.date)}
+          >
+            <button
+              type="button"
+              class="cal-date"
+              aria-pressed=${d.date === day}
+              aria-current=${d.isToday ? 'date' : null}
+              aria-label=${`${d.date}（${WEEKDAYS[d.weekday]}${d.holiday ? `・${d.holiday}` : ''}）未完了 ${d.open} 件`}
+            >
+              <span class="cal-num">${+d.date.slice(8)}</span><span class="cal-holiday">${d.holiday ?? ''}</span>
+            </button>
+            <span class=${`cal-count ${d.open ? dueTone(first, today) : ''}`} aria-hidden="true">${d.open || ''}</span>
+            <div class="cal-tasks">
+              ${d.shown.map(
+                (t) =>
+                  html`<button
+                    key=${t.id}
+                    type="button"
+                    class=${`cal-task ${dueTone(t, today)}${pickedSet.has(t.id) ? ' selected' : ''}`}
+                    data-cal-task=${t.id}
+                    title=${t.body}
+                    onClick=${(e) => {
+                      e.stopPropagation();
+                      onDay(d.date);
+                      actions.select(t.id);
+                    }}
+                  >
+                    ${wikiText(stripTags(t.body))}
+                  </button>`,
+              )}
+              ${d.rest ? html`<span class="cal-rest">+${d.rest} 件</span>` : null}
+            </div>
+          </div>`;
+        })}
+      </div>
+    </section>`;
+  }
+}
 
 /**
  * 一覧の一番上の件数（左端にまだやっていないタスクの総数、続けて期限を過ぎた数・今日が期限の数・明日が期限の数・7 日以内（今日・明日を含む）の数）。
@@ -3040,6 +3134,13 @@ const App = () => {
     saveView(v);
     setKeptDone((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
+  // カレンダーで表示中の月（YYYY-MM）と選んでいる日。null は今日に合わせる（日付が変われば追従する）。覚えない
+  const [calMonthPick, setCalMonthPick] = useState(null);
+  const [calDayPick, setCalDayPick] = useState(null);
+  const pickCalMonth = useCallback((m) => {
+    setCalMonthPick(m === monthOf(stateRef.current.today) ? null : m);
+    setCalDayPick(null);
+  }, []);
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
   // タグの入力欄（ポップオーバー）を開いている行 { line, raw }。タグを変えると行の id（キー）が変わって行が作り直されるので、
@@ -3852,6 +3953,24 @@ const App = () => {
     return g;
   }, [filtered, keptDone]);
 
+  // カレンダー表示。日のタスクはノートの行順。期限なしは期限別と同じく、完了したものを除く（この画面で完了にしたものは残す）
+  const today = state?.today;
+  const calMonth = calMonthPick ?? (today ? monthOf(today) : null);
+  // 開いたまま月が変わると、選んだ日がマス目の外になることがある。そのときは既定の日に戻す
+  const calDay =
+    calDayPick && calMonth && calendarDates(calMonth).includes(calDayPick)
+      ? calDayPick
+      : today
+        ? defaultDay(calMonth, today)
+        : null;
+  const calendar = useMemo(
+    () => (view === 'calendar' && today ? buildCalendar(filtered, calMonth, today) : null),
+    [view, filtered, calMonth, today],
+  );
+  const calDayInfo = calendar?.days.find((d) => d.date === calDay);
+  const calDayTasks = calDayInfo?.tasks ?? [];
+  const calUndated = calendar?.undated.filter((t) => !t.checked || keptDone.has(t.id)) ?? [];
+
   // Obsidian 側で本文が変わって id が変わったときは、同じ行のタスクを選んだままにする
   const selectedTask =
     selected?.kind === 'task'
@@ -3875,13 +3994,15 @@ const App = () => {
   const pickedIds = multi ? multiIds : selectedTask ? [selectedTask.id] : [];
   const pickedSet = useMemo(() => new Set(pickedIds), [multi ? multiIds : selectedTask?.id]);
   const draggingSet = useMemo(() => new Set(draggingIds ?? []), [draggingIds]);
-  // Shift+クリックの範囲に使う表示順（期限別では各グループの順、完了は最後）
+  // Shift+クリックの範囲に使う表示順（期限別では各グループの順、完了は最後。カレンダーではマス目の下に出している行）
   const visible =
     view === 'note'
       ? filtered
       : view === 'epic'
         ? epicGroups.flatMap((g) => g.tasks)
-        : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
+        : view === 'calendar'
+          ? [...calDayTasks, ...calUndated]
+          : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
   selRef.current = { picked: pickedIds, visible: visible.map((t) => t.id), primaryId: selectedTask?.id ?? null };
   // 並べ替えはノート順の表示で、検索欄が空で件数の絞り込みも無いときだけ
   const movable =
@@ -4257,6 +4378,42 @@ const App = () => {
                       />`,
                   )}
                 </details>`
+          }
+          ${
+            calendar
+              ? html`<${CalendarGrid}
+                    calendar=${calendar}
+                    month=${calMonth}
+                    today=${state.today}
+                    day=${calDay}
+                    pickedSet=${pickedSet}
+                    actions=${actions}
+                    onMonth=${pickCalMonth}
+                    onDay=${setCalDayPick}
+                  />
+                  <${Group}
+                    key="cal-day"
+                    title=${`${calDay}（${WEEKDAYS[calDayInfo.weekday]}）${calDayInfo.holiday ?? ''}`}
+                    cls="picked-day"
+                    tasks=${calDayTasks}
+                    state=${state}
+                    pickedSet=${pickedSet}
+                    tagLine=${tagLine}
+                    actions=${actions}
+                    added=${added}
+                  />
+                  <${Group}
+                    key="cal-none"
+                    title="期限なし"
+                    cls="none"
+                    tasks=${calUndated}
+                    state=${state}
+                    pickedSet=${pickedSet}
+                    tagLine=${tagLine}
+                    actions=${actions}
+                    added=${added}
+                  />`
+              : null
           }
           <section data-group="orphans">
             <div class="group-title"><span>未紐付けのコンテキスト</span><span>${state?.orphans.length ?? 0}</span></div>
