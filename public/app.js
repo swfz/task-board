@@ -52,7 +52,8 @@ import {
 } from './link.js';
 import { sessionIdFrom, shortSessionId, tildePath } from './session.js';
 import { buildTimeline } from './epic-timeline.js';
-import { EVENT_TITLE, eventText, mergeState, mergeTimeline, sameJson, wikiText } from './state.js';
+import { EVENT_TITLE, eventText, mergeState, mergeTimeline, sameJson, statusLabel, wikiText } from './state.js';
+import { COLUMNS, columnAt, columnOf, findGrabbed, kanbanColumns, unknownMark } from './kanban.js';
 import { LINK_ICONS } from './link-icons.js';
 
 const POLL_MS = 2000;
@@ -63,12 +64,13 @@ const GROUPS = [
   { id: 'none', label: '期限なし' },
 ];
 
-// 一覧の表示（ノート順 / 期限別 / エピック別）。localStorage が使えない環境では既定のノート順で動く
+// 一覧の表示（ノート順 / 期限別 / エピック別 / カンバン）。localStorage が使えない環境では既定のノート順で動く
 const VIEW_KEY = 'taskBoard.view';
 const VIEWS = [
   { id: 'note', label: 'ノート順' },
   { id: 'due', label: '期限別' },
   { id: 'epic', label: 'エピック別' },
+  { id: 'kanban', label: 'カンバン' },
 ];
 const loadView = () => {
   try {
@@ -668,6 +670,54 @@ class TaskRow extends Pure {
           ×
         </button>
       </span>
+    </div>`;
+  }
+}
+
+/**
+ * カンバンのカード。押すと選択（詳細を開く）、列をまたいでドラッグすると状態を変える。
+ * マウスはカードのどこを掴んでもよい。タッチは列の縦スクロールと両立するよう、ハンドル（⋮⋮）だけで掴む。
+ * 期限・タグの編集と完了のチェックは詳細ペインで行う（列がスクロールするので、重ねる入力欄は置かない）
+ */
+class KanbanCard extends Pure {
+  render({ task, today, selected, dragging, addedToday, actions }) {
+    const mark = unknownMark(task.status);
+    const due = dueLabel(task.due, today, task.checked);
+    const tone = task.checked
+      ? ''
+      : task.group === 'overdue'
+        ? ' overdue'
+        : task.group === 'week'
+          ? isNearDue(task.due, today)
+            ? ' near'
+            : ' soon'
+          : '';
+    return html`<div
+      class=${`kcard${selected ? ' selected' : ''}${task.checked ? ' done' : ''}${dragging ? ' dragging' : ''}${addedToday ? ' added-today' : ''}`}
+      data-task-id=${task.id}
+      onPointerDown=${(e) => actions.cardDragStart(e, task)}
+      onClick=${(e) => actions.select(task.id, e)}
+    >
+      <span class="kcard-grip" data-grip aria-hidden="true">⋮⋮</span>
+      <div class="kcard-main">
+        <div class="kcard-body" title=${task.body}>
+          ${mark ? html`<span class="kcard-mark" data-unknown-status title="カンバンの列に無い記号">${mark}</span>` : null}
+          ${wikiText(stripTags(task.body))}
+        </div>
+        ${
+          due || task.epic || task.tags.length
+            ? html`<div class="kcard-meta">
+                ${due ? html`<span class=${`kcard-due${tone}`} title=${due.title}>${due.rel || due.date}</span>` : null}
+                <${EpicChip} epic=${task.epic} onPick=${actions.filterEpic} />
+                <${TagChips}
+                  tags=${task.tags}
+                  onPick=${actions.filterTag}
+                  onRemove=${(t) => actions.editTags(task, [], [t])}
+                />
+              </div>`
+            : null
+        }
+      </div>
     </div>`;
   }
 }
@@ -1690,6 +1740,32 @@ const EpicInput = ({ task, names, actions }) => {
   </div>`;
 };
 
+/**
+ * 詳細の状態の切り替え（カンバンの 4 列）。取り消し・知らない記号のときはどれも選ばれず、今の状態の名前を右に出す（枠は常に取る）
+ */
+const StatusSwitch = ({ task, actions }) => {
+  const current = task.status === 'X' ? 'x' : task.status;
+  const known = COLUMNS.some((c) => c.status === current);
+  return html`<div class="status-row" data-status-row>
+    <div class="status-switch" role="group" aria-label="状態">
+      ${COLUMNS.map(
+        (c) =>
+          html`<button
+            key=${c.id}
+            type="button"
+            data-status=${c.id}
+            aria-pressed=${c.status === current}
+            class=${c.status === current ? 'active' : ''}
+            onClick=${() => c.status !== current && actions.setStatus(task, c)}
+          >
+            ${c.label}
+          </button>`,
+      )}
+    </div>
+    <span class="meta status-other" data-status-other>${known ? '' : `今は ${statusLabel(task.status)}`}</span>
+  </div>`;
+};
+
 const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames }) => {
   // コンテキストの本文に未保存の変更があるか（ContextEditor から受け取り、参照リンクの追加フォームに渡す）
   const [ctxDirty, setCtxDirty] = useState(false);
@@ -1760,6 +1836,7 @@ const TaskDetail = ({ task, historyId, context, note, today, actions, epicNames 
               <button class="danger" type="button" onClick=${() => actions.remove(task)}>削除</button>`
       }
     </div>
+    <${StatusSwitch} task=${task} actions=${actions} />
     <div class="info-row">
       <${AddedDate} history=${history} error=${historyError} today=${today} />
       <div class="meta line-meta" data-line-meta>
@@ -2785,6 +2862,169 @@ const createRowDrag = ({ section, line, list, header, canStart, idsFor, setDragg
 };
 
 /**
+ * カンバンのカードのドラッグ。掴んだ 1 枚だけを動かす（複数選択中でも）。
+ * - 落とす先はポインタの下の列。列の外・一覧の外で離す・Esc・pointercancel は取り消し
+ * - ドラッグ中に変わるのは、カードの半透明と、列に重ねた枠・ポインタに付いて動く札（どちらも DOM を直接書き換える）だけ
+ * - 横スクロールする領域の左右の端に近づいたら、列の領域だけをスクロールする
+ */
+const createCardDrag = ({ board, list, ghost, canStart, setDragging, onDrop }) => {
+  let d = null;
+
+  const locate = () => {
+    const el = board();
+    const l = list()?.getBoundingClientRect();
+    if (!el || !l) return null;
+    if (d.x < l.left || d.x > l.right || d.y < l.top || d.y > l.bottom) return null;
+    const rects = [...el.querySelectorAll('[data-column]')].map((c) => {
+      const { left, right, top, bottom } = c.getBoundingClientRect();
+      return { id: c.dataset.column, left, right, top, bottom };
+    });
+    return columnAt(d.x, d.y, rects, el.getBoundingClientRect());
+  };
+
+  const paint = () => {
+    d.target = locate();
+    const from = columnOf(d.task.status)?.id;
+    for (const c of board()?.querySelectorAll('[data-column]') ?? [])
+      c.classList.toggle('drop', c.dataset.column === d.target && d.target !== from);
+    const g = ghost();
+    if (g) g.style.transform = `translate(${d.x + 12}px, ${d.y + 8}px)`;
+  };
+
+  const autoScroll = () => {
+    if (!d?.active) return;
+    const el = board();
+    if (el) {
+      const r = el.getBoundingClientRect();
+      let dx = 0;
+      if (d.y >= r.top && d.y <= r.bottom) {
+        if (d.x < r.left + SCROLL_EDGE) dx = -Math.ceil(((r.left + SCROLL_EDGE - d.x) / SCROLL_EDGE) * SCROLL_MAX);
+        else if (d.x > r.right - SCROLL_EDGE)
+          dx = Math.ceil(((d.x - (r.right - SCROLL_EDGE)) / SCROLL_EDGE) * SCROLL_MAX);
+      }
+      if (dx) {
+        const before = el.scrollLeft;
+        el.scrollLeft += Math.max(-SCROLL_MAX, Math.min(SCROLL_MAX, dx));
+        if (el.scrollLeft !== before) paint();
+      }
+    }
+    d.raf = requestAnimationFrame(autoScroll);
+  };
+
+  // ドラッグの直後に届く click で、カードの選択（詳細の切り替え）をしない
+  const swallowClick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const blockNextClick = () => {
+    window.addEventListener('click', swallowClick, true);
+    setTimeout(() => window.removeEventListener('click', swallowClick, true), 0);
+  };
+  // Esc で取り消したときは、まだボタンが押されている。離した直後の click を止める
+  const blockClickAfterRelease = (pointerId) => {
+    const off = () => {
+      window.removeEventListener('pointerup', onRelease, true);
+      window.removeEventListener('pointercancel', onRelease, true);
+      window.removeEventListener('pointerdown', off, true);
+    };
+    const onRelease = (e) => {
+      if (e.pointerId !== pointerId) return;
+      off();
+      if (e.type === 'pointerup') blockNextClick();
+    };
+    window.addEventListener('pointerup', onRelease, true);
+    window.addEventListener('pointercancel', onRelease, true);
+    // pointerup が届かないまま次の操作が始まったら、その click は止めない
+    window.addEventListener('pointerdown', off, true);
+  };
+
+  const finish = (drop) => {
+    if (!d) return;
+    const cur = d;
+    d = null;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('keydown', onKey, true);
+    cancelAnimationFrame(cur.raf);
+    if (!cur.active) return;
+    for (const c of board()?.querySelectorAll('.drop') ?? []) c.classList.remove('drop');
+    ghost()?.classList.remove('show');
+    document.body.classList.remove('row-dragging');
+    setDragging(null);
+    if (drop) {
+      blockNextClick();
+      if (cur.target) onDrop(cur.task, cur.target);
+    }
+  };
+
+  const onMove = (e) => {
+    if (!d || e.pointerId !== d.pointerId) return;
+    // ウィンドウの外で離すなどして pointerup が届いていなければ取り消す
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      finish(false);
+      return;
+    }
+    d.x = e.clientX;
+    d.y = e.clientY;
+    if (!d.active) {
+      if (Math.hypot(d.x - d.x0, d.y - d.y0) < DRAG_THRESHOLD) return;
+      d.active = true;
+      document.body.classList.add('row-dragging');
+      const g = ghost();
+      if (g) {
+        g.textContent = wikiText(stripTags(d.task.body));
+        g.classList.add('show');
+      }
+      setDragging([d.task.id]);
+      d.raf = requestAnimationFrame(autoScroll);
+    }
+    e.preventDefault();
+    paint();
+  };
+  const onUp = (e) => {
+    if (!d || e.pointerId !== d.pointerId) return;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    if (d.active) paint();
+    finish(true);
+  };
+  const onCancel = (e) => {
+    if (d && e.pointerId === d.pointerId) finish(false);
+  };
+  const onKey = (e) => {
+    if (e.key !== 'Escape' || !d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (d.active) blockClickAfterRelease(d.pointerId);
+    finish(false);
+  };
+
+  return (e, task) => {
+    if (d || !canStart() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    // 修飾キー付きは複数選択、チップのボタンは絞り込みに使う
+    if (withModifier(e) || e.target.closest('button, .tag-chip')) return;
+    if (e.pointerType !== 'mouse' && !e.target.closest('[data-grip]')) return;
+    d = {
+      task,
+      pointerId: e.pointerId,
+      x0: e.clientX,
+      y0: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+      target: null,
+      raf: 0,
+    };
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKey, true);
+  };
+};
+
+/**
  * 一覧の上の ID の行。「ID を振る（N 件）」ボタンと、同じ ID が複数行にあるときの警告、複数選択の「N 件選択中」と「削除」「解除」。
  * 高さは常に固定で、警告と複数選択の表示は visibility だけで出し入れする（枠の幅は常に取り、周りの要素を動かさない）
  */
@@ -3061,6 +3301,8 @@ const App = () => {
     saveListRatio(r);
   }, []);
   const dropLineRef = useRef(null);
+  const boardRef = useRef(null);
+  const ghostRef = useRef(null);
   const listRef = useRef(null);
   const headerRef = useRef(null);
   const busyRef = useRef(false);
@@ -3354,6 +3596,35 @@ const App = () => {
       setDragging: setDraggingIds,
       onDrop: (ids, beforeId) => void reorder(ids, beforeId),
     });
+    const setStatus = (task, column) => {
+      if (task.status === column.status || !idle()) return false;
+      // 期限別の表示では、チェックで完了にしたときと同じく元のグループに残す
+      if (column.status === 'x') setKeptDone((prev) => (prev.has(task.id) ? prev : new Set(prev).add(task.id)));
+      return run(
+        () => api.post('/api/task/status', { ...target(task), status: column.status }),
+        `「${column.label}」にしました`,
+      );
+    };
+    const cardDragStart = createCardDrag({
+      board: () => boardRef.current,
+      list: () => listRef.current,
+      ghost: () => ghostRef.current,
+      canStart: () => !busyRef.current && writing === 0 && !moving,
+      setDragging: setDraggingIds,
+      onDrop: (grabbed, columnId) => {
+        // ドラッグ中に一覧が変わっていることがあるので、離した時点の一覧で引き直す
+        const task = findGrabbed(grabbed, stateRef.current?.tasks ?? []);
+        if (!task) {
+          show('error', '一覧が更新されたため、移動を取り消しました', 4000);
+          return;
+        }
+        if (columnOf(task.status)?.id === columnId) return;
+        void setStatus(
+          task,
+          COLUMNS.find((c) => c.id === columnId),
+        );
+      },
+    });
     const lineOf = (id) => stateRef.current?.tasks.find((x) => x.id === id)?.line ?? -1;
     const focus = (id) => setSelected({ kind: 'task', id, line: lineOf(id), slot: ++slotRef.current });
     /** ids（今の一覧の id）を複数選択にする。2 件未満なら複数選択なし */
@@ -3379,6 +3650,8 @@ const App = () => {
     return {
       reorder,
       dragStart,
+      cardDragStart,
+      setStatus,
       filterTag: (tag) => setQuery(`#${tag}`),
       filterEpic: (name) => setEpicFilter((prev) => (prev === name ? null : name)),
       // エピックを付ける・変える・外す（空なら外す）。照合キーは変わらないので、行の id は変わらない
@@ -3852,6 +4125,8 @@ const App = () => {
     return g;
   }, [filtered, keptDone]);
 
+  const kanban = useMemo(() => (view === 'kanban' ? kanbanColumns(filtered) : []), [view, filtered]);
+
   // Obsidian 側で本文が変わって id が変わったときは、同じ行のタスクを選んだままにする
   const selectedTask =
     selected?.kind === 'task'
@@ -3875,13 +4150,15 @@ const App = () => {
   const pickedIds = multi ? multiIds : selectedTask ? [selectedTask.id] : [];
   const pickedSet = useMemo(() => new Set(pickedIds), [multi ? multiIds : selectedTask?.id]);
   const draggingSet = useMemo(() => new Set(draggingIds ?? []), [draggingIds]);
-  // Shift+クリックの範囲に使う表示順（期限別では各グループの順、完了は最後）
+  // Shift+クリックの範囲に使う表示順（期限別では各グループの順、完了は最後。カンバンでは左の列から）
   const visible =
     view === 'note'
       ? filtered
       : view === 'epic'
         ? epicGroups.flatMap((g) => g.tasks)
-        : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
+        : view === 'kanban'
+          ? kanban.flatMap((c) => c.tasks)
+          : [...GROUPS.flatMap((g) => grouped[g.id]), ...grouped.done];
   selRef.current = { picked: pickedIds, visible: visible.map((t) => t.id), primaryId: selectedTask?.id ?? null };
   // 並べ替えはノート順の表示で、検索欄が空で件数の絞り込みも無いときだけ
   const movable =
@@ -4258,6 +4535,32 @@ const App = () => {
                   )}
                 </details>`
           }
+          ${
+            view !== 'kanban'
+              ? null
+              : html`<section class="kanban" data-group="kanban" ref=${boardRef}>
+                  ${kanban.map(
+                    (c) =>
+                      html`<div key=${c.id} class="kcol" data-column=${c.id} role="group" aria-label=${c.label}>
+                        <div class="kcol-title"><span>${c.label}</span><span data-count>${c.tasks.length}</span></div>
+                        <div class="kcol-list">
+                          ${c.tasks.map((t) => {
+                            const date = addedDateOf(added, t.id, state.today);
+                            return html`<${KanbanCard}
+                              key=${t.id}
+                              task=${t}
+                              today=${state.today}
+                              selected=${pickedSet.has(t.id)}
+                              dragging=${draggingSet.has(t.id)}
+                              addedToday=${date === state.today && !added?.[t.id]?.truncated}
+                              actions=${actions}
+                            />`;
+                          })}
+                        </div>
+                      </div>`,
+                  )}
+                </section>`
+          }
           <section data-group="orphans">
             <div class="group-title"><span>未紐付けのコンテキスト</span><span>${state?.orphans.length ?? 0}</span></div>
             ${
@@ -4367,6 +4670,7 @@ const App = () => {
         }
       </div>
     </main>
+    <div class="kanban-ghost" ref=${ghostRef} aria-hidden="true"></div>
   </div>`;
 };
 

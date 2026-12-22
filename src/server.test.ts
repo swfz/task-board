@@ -309,3 +309,20 @@ test('server: /api/epic/timeline はエピックの対象タスクを進み具�
   ).json()) as Record<string, any>;
   assert.deepEqual(none.tasks, []);
 });
+
+test('server: /api/task/status は状態の 1 文字だけを書き換える。列に無い記号は 400、行の不一致は 409', async () => {
+  const s = await state();
+  const row = s.tasks.find((t: { body: string }) => t.body.startsWith('本を読む'));
+  const target = { date: s.note.date, line: row.line, original: row.raw };
+  for (const status of ['-', '?', '', 'xx', undefined])
+    assert.equal((await post('/api/task/status', { ...target, status })).status, 400);
+  let raw = row.raw;
+  for (const status of ['/', '>', 'x', ' ']) {
+    const r = await post('/api/task/status', { ...target, original: raw, status });
+    assert.equal(r.status, 200);
+    raw = r.json.tasks.find((t: { line: number }) => t.line === row.line).raw;
+    assert.equal(raw, `- [${status}]${row.raw.slice(5)}`);
+  }
+  const stale = await post('/api/task/status', { ...target, original: `${row.raw} 古い`, status: '/' });
+  assert.equal(stale.status, 409);
+});
