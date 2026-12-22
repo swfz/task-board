@@ -131,20 +131,23 @@ const saveListWidth = (v) => {
 // 表示の丸め（一覧 120px 以上・詳細 160px 以上）は CSS の clamp() でするので、ウィンドウの高さが変わっても JS で測り直さない
 const PORTRAIT_MQ = '(orientation: portrait)';
 const LIST_H_KEY = 'taskBoard.listHeightRatio';
+// カンバンは列に高さが要るので、ほかの表示とは別に覚え、既定も高くする
+const KANBAN_H_KEY = 'taskBoard.kanbanHeightRatio';
+const KANBAN_RATIO = 0.65;
 const LIST_H_MIN = 120;
 const DETAIL_H_MIN = 160;
-const loadListRatio = () => {
+const loadListRatio = (key) => {
   try {
-    const v = Number(localStorage.getItem(LIST_H_KEY));
+    const v = Number(localStorage.getItem(key));
     return Number.isFinite(v) && v > 0 && v < 1 ? v : null;
   } catch {
     return null;
   }
 };
-const saveListRatio = (v) => {
+const saveListRatio = (key, v) => {
   try {
-    if (v === null) localStorage.removeItem(LIST_H_KEY);
-    else localStorage.setItem(LIST_H_KEY, v.toFixed(4));
+    if (v === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, v.toFixed(4));
   } catch {
     // 覚えられなくても高さは変える
   }
@@ -3396,11 +3399,15 @@ const App = () => {
     saveListWidth(w);
   }, []);
   const portrait = usePortrait();
-  const [listRatio, setListRatio] = useState(loadListRatio);
-  const commitListRatio = useCallback((r) => {
+  const [noteRatio, setNoteRatio] = useState(() => loadListRatio(LIST_H_KEY));
+  const [kanbanRatio, setKanbanRatio] = useState(() => loadListRatio(KANBAN_H_KEY));
+  const isKanban = view === 'kanban';
+  const listRatio = isKanban ? (kanbanRatio ?? KANBAN_RATIO) : noteRatio;
+  const setListRatio = isKanban ? setKanbanRatio : setNoteRatio;
+  const commitListRatio = (r) => {
     setListRatio(r);
-    saveListRatio(r);
-  }, []);
+    saveListRatio(isKanban ? KANBAN_H_KEY : LIST_H_KEY, r);
+  };
   const dropLineRef = useRef(null);
   const boardRef = useRef(null);
   const ghostRef = useRef(null);
