@@ -1,3 +1,5 @@
 node_modules/
 .env
 .playwright-mcp/
+test-results/
+playwright-report/

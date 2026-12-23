@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
-    "includes": ["src/**/*.ts", "public/*.js", "!public/link-icons.js"],
+    "includes": ["src/**/*.ts", "e2e/**/*.ts", "playwright.config.ts", "public/*.js", "!public/link-icons.js"],
   },
   // 整形は prettier（.prettierrc）の役割なので Biome は lint だけに使う
   "formatter": {
